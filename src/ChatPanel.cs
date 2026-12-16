@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Threading;
 using System.Threading.Tasks;
 using System.Collections.Generic;
@@ -10,23 +10,44 @@ using System.Windows.Media;
 namespace Bailu {
     internal sealed partial class Panel {
         readonly List<Line> history=new List<Line>();
-        TextBlock chatRoute,chatState,chatIntro;
+        TextBlock chatRoute,chatState,chatIntro,chatTitle;
         Button manageUsage;
         StackPanel chatBubbles;
         ScrollViewer transcript;
         TextBox composer;
+        Border log;
+        internal void ReserveLedge(double dip){
+            if(log!=null && Math.Abs(log.Margin.Right-dip)>.5){
+                log.Margin=new Thickness(0,0,dip,0);
+                if(transcript.VerticalOffset>=transcript.ScrollableHeight-1)transcript.ScrollToEnd();
+            }
+        }
+        // This is our own textbox. No desktop capture or inspection of other applications.
+        internal bool ChatLedge(Display home,Size normal,out Point at,out Size size){
+            at=new Point();size=normal;
+            if(closing || !IsVisible || WindowState==WindowState.Minimized || page!=0 || composer==null || !composer.IsVisible || !composer.IsLoaded || composer.ActualWidth<1 || log.ActualHeight<1)return false;
+            Point left=composer.PointToScreen(new Point()),right=composer.PointToScreen(new Point(composer.ActualWidth,0));
+            Point center=PointToScreen(new Point(ActualWidth/2,ActualHeight/2));
+            if(!home.Bounds.Contains(center) || left.X<home.Work.Left || right.X>home.Work.Right || right.Y>home.Work.Bottom || right.Y<=home.Work.Top)return false;
+            double cap=Math.Min((right.X-left.X)*.36,Math.Min(192*home.Scale,log.ActualHeight*home.Scale/.73));
+            cap=Math.Min(cap,(right.Y-home.Work.Top)/PetSizing.Aspect);
+            if(cap<75*home.Scale)return false;
+            double w=Math.Floor(Math.Min(normal.Width,cap));size=new Size(w,Math.Round(w*PetSizing.Aspect));
+            at=new Point(Math.Round(right.X-w/2),Math.Round(right.Y));
+            return home.Work.Contains(DisplayMap.Frame(at,size));
+        }
         FrameworkElement BuildChat(){
             var grid=new Grid{Margin=new Thickness(23,15,23,17)};
             grid.RowDefinitions.Add(new RowDefinition{Height=GridLength.Auto});grid.RowDefinitions.Add(new RowDefinition());grid.RowDefinitions.Add(new RowDefinition{Height=GridLength.Auto});
             var head=new StackPanel();var line=new DockPanel{LastChildFill=true};
             var connect=Button("连接设置",()=>Select(1));DockPanel.SetDock(connect,Dock.Right);line.Children.Add(connect);
             manageUsage=Button("管理套餐用量 ↗",()=>Link("https://chatgpt.com/settings/usage"));manageUsage.Margin=new Thickness(0,0,7,0);DockPanel.SetDock(manageUsage,Dock.Right);line.Children.Add(manageUsage);
-            var title=T("和白露聊聊",20,Ink,true);title.VerticalAlignment=VerticalAlignment.Center;line.Children.Add(title);head.Children.Add(line);
+            chatTitle=T("",20,Ink,true);chatTitle.VerticalAlignment=VerticalAlignment.Center;line.Children.Add(chatTitle);head.Children.Add(line);
             chatRoute=T("",12,Deep,false,new Thickness(0,6,0,11));head.Children.Add(chatRoute);grid.Children.Add(head);
-            chatBubbles=new StackPanel();chatIntro=T("你好呀，我是白露。双击桌上的我，就能回到这里。\n连接一个模型后，我们就能聊天。",13,Deep);
+            chatBubbles=new StackPanel();chatIntro=T("",13,Deep);
             chatBubbles.Children.Add(Box(chatIntro,Frost));
             transcript=new ScrollViewer{Content=chatBubbles,VerticalScrollBarVisibility=ScrollBarVisibility.Auto,HorizontalScrollBarVisibility=ScrollBarVisibility.Disabled,Padding=new Thickness(11)};
-            var log=Box(transcript,Paper,new Thickness(0));Grid.SetRow(log,1);grid.Children.Add(log);
+            log=Box(transcript,Paper,new Thickness(0));Grid.SetRow(log,1);grid.Children.Add(log);
             var bottom=new StackPanel{Margin=new Thickness(0,10,0,0)};composer=Field();composer.MinHeight=61;composer.MaxHeight=104;composer.AcceptsReturn=true;composer.TextWrapping=TextWrapping.Wrap;composer.VerticalScrollBarVisibility=ScrollBarVisibility.Auto;composer.MaxLength=12000;
             composer.PreviewKeyDown+=(s,e)=>{if(e.Key==Key.Enter && Keyboard.Modifiers==ModifierKeys.Control){e.Handled=true;Send();}};
             bottom.Children.Add(composer);
@@ -38,7 +59,10 @@ namespace Bailu {
             Grid.SetRow(bottom,2);grid.Children.Add(bottom);RefreshChat();return grid;
         }
         void RefreshChat(){
-            if(chatRoute==null)return;int id=book.Active;var p=book.Get(id);
+            if(chatRoute==null)return;
+            chatTitle.Text="和"+Looks.Name+"聊聊";
+            chatIntro.Text="你好呀，我是"+Looks.Name+"。双击桌上的我，就能回到这里。\n连接一个模型后，我们就能聊天。";
+            int id=book.Active;var p=book.Get(id);
             string src=Services[id]+(id==2 && p.Base!=""?" · "+new Uri(p.Base).Host:"");
             manageUsage.Visibility=id==0?Visibility.Visible:Visibility.Collapsed;
             if(id==0)src=book.Chat.Access.Length>0?"正在使用 ChatGPT 套餐":"ChatGPT 套餐（尚未登录）";
@@ -56,21 +80,21 @@ namespace Bailu {
             if(book.Get(id).Model==""){Say(chatState,"请先配置账号与模型，测试成功后再发送。",ErrorInk);Select(1);return;}
             var display=MessageDraft(prompt);int bubbleAt=chatBubbles.Children.Count-1;
             bool complete=false;
-            await Run(chatState,"正在等白露回复…",async ct=>{
+            await Run(chatState,"正在等"+Looks.Name+"回复…",async ct=>{
                 var request=Recent(prompt);
                 string reply=await Net.Reply(book,id,request,chunk=>Dispatcher.BeginInvoke((Action)(()=>{
                     if(!closing && !complete && display.IsLoaded && display.Text.Length<13000){if(display.Text=="正在等待回复…")display.Text="";display.AppendText(chunk);transcript.ScrollToEnd();}
                 }),System.Windows.Threading.DispatcherPriority.Normal),ct);
                 complete=true;history.Add(new Line("user",prompt));history.Add(new Line("assistant",reply));while(history.Count>20)history.RemoveRange(0,2);
-                display.Text=reply;Say(chatState,"已收到回复。",Success);pet.React(Mood.Happy,2.7);transcript.ScrollToEnd();
+                display.Text=reply;Say(chatState,"已收到回复。",Success);pet.ChatReaction(Mood.Happy);transcript.ScrollToEnd();
             });
             complete=true;
             if(chatState.Foreground==ErrorInk){
                 if(chatBubbles.Children.Count>bubbleAt) {chatBubbles.Children.RemoveAt(bubbleAt);if(bubbleAt>0)chatBubbles.Children.RemoveAt(bubbleAt-1);}
-                if(String.IsNullOrWhiteSpace(composer.Text))composer.Text=prompt;pet.React(Mood.Tears,2.5);
+                if(String.IsNullOrWhiteSpace(composer.Text))composer.Text=prompt;pet.ChatReaction(Mood.Tears);
             }
         }
-        TextBox MessageDraft(string prompt){composer.Clear();Bubble("你",prompt,true);return Bubble("白露","正在等待回复…",false);}
+        TextBox MessageDraft(string prompt){composer.Clear();Bubble("你",prompt,true);return Bubble(Looks.Name,"正在等待回复…",false);}
 
         List<Line> Recent(string prompt){
             int count=prompt.Length;int from=history.Count;

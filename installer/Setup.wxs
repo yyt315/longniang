@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<Wix xmlns="http://schemas.microsoft.com/wix/2006/wi" xmlns:bal="http://schemas.microsoft.com/wix/BalExtension" xmlns:util="http://schemas.microsoft.com/wix/UtilExtension">
+  <Bundle Name="白露桌宠" Manufacturer="BailuPet" Version="$(var.Version).0" UpgradeCode="7D408EB1-5150-4D5E-9E6A-2F890AF447F7" IconSourceFile="$(var.Icon)" Compressed="yes" DisableModify="yes" DisableRemove="yes">
+    <BootstrapperApplicationRef Id="WixStandardBootstrapperApplication.RtfLicense">
+      <bal:WixStandardBootstrapperApplication LicenseFile="$(var.License)" LocalizationFile="$(var.SetupLoc)" SuppressOptionsUI="yes" ShowVersion="yes" LaunchTarget="[LocalAppDataFolder]\Programs\BailuPet\BailuPet.exe" />
+    </BootstrapperApplicationRef>
+    <bal:Condition Message="白露桌宠需要 Windows 10 或 Windows 11（x64）。">VersionNT64 &gt;= v10.0</bal:Condition>
+    <util:RegistrySearch Root="HKLM" Key="SOFTWARE\Microsoft\NET Framework Setup\NDP\v4\Full" Value="Release" Variable="InstalledNetFx" Result="value" Win64="yes" />
+    <Chain>
+      <!-- Digitally signed Microsoft redistributable, pinned at build time and embedded for offline installs. -->
+      <ExePackage Id="NetFx48" Name="NDP48-x86-x64-AllOS-ENU.exe" SourceFile="$(var.NetFx48)" Compressed="yes"
+                  DetectCondition="InstalledNetFx &gt;= 528040" InstallCommand="/q /norestart /ChainingPackage BailuPet"
+                  PerMachine="yes" Permanent="yes" Vital="yes" Cache="no">
+        <ExitCode Value="0" Behavior="success" />
+        <ExitCode Value="3010" Behavior="scheduleReboot" />
+        <ExitCode Value="1641" Behavior="forceReboot" />
+      </ExePackage>
+      <!-- Expose the MSI, not the hidden wrapper, for uninstall and normal OTA servicing. -->
+      <MsiPackage Id="BailuMsi" SourceFile="$(var.AppMsi)" Compressed="yes" Visible="yes" Vital="yes" />
+    </Chain>
+  </Bundle>
+</Wix>

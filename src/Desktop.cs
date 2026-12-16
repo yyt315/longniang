@@ -42,11 +42,26 @@ namespace Bailu {
         internal bool Same(Display other){return Id==other.Id && Primary==other.Primary && Bounds==other.Bounds && Work==other.Work && Dpi==other.Dpi;}
     }
 
-    internal sealed class Crossing {
-        internal readonly Display Target;
-        internal readonly Point Entry, Exit;
-        internal readonly Size TravelSize;
-        internal Crossing(Display target,Point entry,Point exit,Size travelSize){Target=target;Entry=entry;Exit=exit;TravelSize=travelSize;}
+    // Idle decisions are independent of animation frame rate and the user's cursor.
+    internal static class Rhythm {
+        internal const int MinPause=30, DefaultPause=240, MaxPause=900;
+        internal static int Limit(int seconds){return Math.Max(MinPause,Math.Min(MaxPause,seconds));}
+        internal static int Read(Prefs p){return p.ActivityInterval==0?DefaultPause:Limit(p.ActivityInterval);}
+        internal static string Label(int seconds){
+            if(seconds<60)return seconds+" 秒";
+            int rem=seconds%60;return seconds/60+" 分钟"+(rem==0?"":" "+rem+" 秒");
+        }
+        internal static double Reach(Display d,Size size){return Math.Min(d.Work.Width*.14,Math.Min(size.Width*1.35,220*d.Scale));}
+        internal static Point Stroll(Display d,Size size,Point feet,Random r){
+            double step=Reach(d,size)*(.36+.62*r.NextDouble());
+            double dx=r.Next(2)==0?step:-step;
+            double lo=d.Work.Left+size.Width/2,hi=d.Work.Right-size.Width/2;
+            if(feet.X+dx<lo || feet.X+dx>hi)dx=-dx;
+            return DisplayMap.Dock(d,size,new Point(feet.X+dx,feet.Y));
+        }
+        internal static bool Nearby(Display d,Size size,Point feet,Point perch){
+            return (perch-feet).Length<=Math.Min(d.Work.Width*.22,Math.Min(size.Width*2.4,360*d.Scale));
+        }
     }
 
     internal sealed class DisplayMap {
@@ -94,31 +109,6 @@ namespace Bailu {
         }
         internal static Point DragFeet(Point cursor,Point grab,Size size){
             return new Point(cursor.X+(.5-grab.X)*size.Width,cursor.Y+(1-grab.Y)*size.Height);
-        }
-        internal static Crossing Plan(Display from,Display to,int percent,Point feet){
-            Rect a=from.Bounds,b=to.Bounds,wa=from.Work,wb=to.Work;
-            int dx=a.Right==b.Left?1:a.Left==b.Right?-1:0;
-            int dy=a.Bottom==b.Top?1:a.Top==b.Bottom?-1:0;
-            if(dx==0 && dy==0)return null;
-            Size size=from.Fit(percent),targetSize=to.Fit(percent);
-            // Use the departure size through the seam when possible. If it does not fit the
-            // corridor, try the smaller size; a corner touch or a genuinely narrow gap is not a route.
-            if(dx!=0){
-                double top=Math.Max(wa.Top,wb.Top),bottom=Math.Min(wa.Bottom,wb.Bottom);
-                if(size.Height>bottom-top || size.Width>wb.Width)size=targetSize;
-                if(size.Height>bottom-top || size.Width>wa.Width || size.Width>wb.Width)return null;
-                double half=size.Width/2;
-                var entry=new Point(dx>0?wa.Right-half:wa.Left+half,bottom);
-                var exit=new Point(dx>0?wb.Left+half:wb.Right-half,bottom);
-                return new Crossing(to,entry,exit,size);
-            }
-            double left=Math.Max(wa.Left,wb.Left),right=Math.Min(wa.Right,wb.Right);
-            if(size.Width>right-left || size.Height>wb.Height)size=targetSize;
-            if(size.Width>right-left || size.Height>wa.Height || size.Height>wb.Height)return null;
-            double x=Clamp(feet.X,left+size.Width/2,right-size.Width/2);
-            // A taskbar may sit on the shared edge. Approach and finish in the work areas,
-            // but cross along the touching physical screens without stopping in the taskbar.
-            return new Crossing(to,new Point(x,dy>0?wa.Bottom:wa.Top+size.Height),new Point(x,dy>0?wb.Top+size.Height:wb.Bottom),size);
         }
     }
 

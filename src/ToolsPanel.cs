@@ -13,9 +13,13 @@ namespace Bailu {
         CheckBox onLaunch;
         TextBlock updateState,skinState;
         Button install;
-        Slider petScale;
-        TextBlock petScaleValue;
-        CheckBox crossDisplays;
+        Slider petScale,activityInterval;
+        TextBlock petScaleValue,activityIntervalValue;
+        CheckBox roam;
+        CheckBox tone;
+        System.Windows.Controls.Primitives.UniformGrid choices;
+        Button removeCustom;
+        WrapPanel fetchWhale;
         Package staged;
         FrameworkElement BuildUpdate(){
             var wrap=Form();Heading(wrap,"版本更新","检查你指定的 GitHub 仓库 · 只读取正式 Release。");
@@ -25,7 +29,7 @@ namespace Bailu {
             s.Children.Add(Row(Op("检查并下载",CheckUpdate,true),Op("保存设置",SaveUpdates),StopButton()));
             updateState=T("",12,Dim,false,new Thickness(0,5,0,0));s.Children.Add(updateState);
             install=Op("安装已下载的版本",Install,true);var action=Row(install);s.Children.Add(action);MarkReady();
-            wrap.Children.Add(T("下载完会校验 SHA-256。只有你确认后才会启动 Windows Installer。不使用 GitHub 登录或你的模型密钥。新版覆盖安装保留凭据、桌宠设置和皮肤。",12,Dim,false,new Thickness(1,14,0,0)));
+            wrap.Children.Add(T("下载完会校验 SHA-256。只有你确认后才会启动 Windows Installer。不使用 GitHub 登录或你的模型密钥。升级保留账号、设置和自定义形象。",12,Dim,false,new Thickness(1,14,0,0)));
             return Scroll(wrap);
         }
         string SaveUpdatePrefs(){
@@ -49,10 +53,14 @@ namespace Bailu {
         internal void SyncPetControls(){
             if(petScale==null)return;
             petScaleValue.Text=pet.ScalePercent+"%";petScale.Value=pet.ScalePercent;
-            crossDisplays.IsChecked=pet.Options.CrossDisplays;
+            if(activityInterval!=null){
+                activityIntervalValue.Text=Rhythm.Label(pet.ActivityInterval);activityInterval.Value=pet.ActivityInterval;
+                roam.IsChecked=pet.Options.Roam;
+            }
         }
         FrameworkElement BuildSkin(){
-            var wrap=Form();Heading(wrap,"外观与活动","调整桌宠大小、跨屏散步和原版皮肤。");
+            var wrap=Form();Heading(wrap,"外观与活动","切换形象不会更换聊天账号。按住桌宠拖动，才能换到另一块屏幕。");
+            wrap.Children.Add(BuildDoubleClick());
             var motion=new StackPanel();wrap.Children.Add(Box(motion));
             var sizeHeading=new DockPanel{LastChildFill=true};
             petScaleValue=T("",15,Deep,true);DockPanel.SetDock(petScaleValue,Dock.Right);sizeHeading.Children.Add(petScaleValue);
@@ -62,26 +70,86 @@ namespace Bailu {
             AutomationProperties.SetName(petScale,"桌宠大小（百分比）");motion.Children.Add(petScale);
             var scaleCaption=new DockPanel{LastChildFill=true};var maximum=T("200%",11,Dim);
             DockPanel.SetDock(maximum,Dock.Right);scaleCaption.Children.Add(maximum);scaleCaption.Children.Add(T("50% · 拖动滑杆实时调整",11,Dim));motion.Children.Add(scaleCaption);
-            crossDisplays=new CheckBox{Content="允许跨屏散步",Foreground=Ink,Margin=new Thickness(0,13,0,0)};
-            motion.Children.Add(crossDisplays);
-            motion.Children.Add(T("使用 Windows 扩展显示后，可以拖过屏幕接缝，也可以右键选择目标显示器。",12,Dim,false,new Thickness(0,5,0,0)));
+            var frequency=new DockPanel{LastChildFill=true,Margin=new Thickness(0,14,0,0)};
+            activityIntervalValue=T("",15,Deep,true);DockPanel.SetDock(activityIntervalValue,Dock.Right);frequency.Children.Add(activityIntervalValue);
+            frequency.Children.Add(T("自动活动间隔",15,Ink,true));motion.Children.Add(frequency);
+            activityInterval=new Slider{Minimum=Rhythm.MinPause,Maximum=Rhythm.MaxPause,TickFrequency=15,IsSnapToTickEnabled=true,
+                SmallChange=15,LargeChange=60,IsMoveToPointEnabled=true,Margin=new Thickness(0,9,0,0)};
+            AutomationProperties.SetName(activityInterval,"自动活动间隔（秒）");motion.Children.Add(activityInterval);
+            var intervalCaption=new DockPanel{LastChildFill=true};var slow=T("15 分钟",11,Dim);
+            DockPanel.SetDock(slow,Dock.Right);intervalCaption.Children.Add(slow);intervalCaption.Children.Add(T("30 秒",11,Dim));motion.Children.Add(intervalCaption);
+            roam=new CheckBox{Content="自动溜达和躲藏",Foreground=Ink,Margin=new Thickness(0,9,0,0)};motion.Children.Add(roam);
+            motion.Children.Add(T("休息够了才随机决定走几步、趴一会儿或不动。只在这块屏幕活动。",12,Dim,false,new Thickness(0,6,0,0)));
             SyncPetControls();
             petScale.ValueChanged+=(sender,e)=>pet.ScaleTo((int)Math.Round(e.NewValue));
-            crossDisplays.Checked+=(sender,e)=>pet.SetCrossDisplays(true);crossDisplays.Unchecked+=(sender,e)=>pet.SetCrossDisplays(false);
+            activityInterval.ValueChanged+=(sender,e)=>{pet.SetActivityInterval((int)Math.Round(e.NewValue));activityIntervalValue.Text=Rhythm.Label(pet.ActivityInterval);};
+            roam.Checked+=(sender,e)=>pet.SetRoam(true);roam.Unchecked+=(sender,e)=>pet.SetRoam(false);
 
-            var s=new StackPanel();var skin=Box(s);skin.Margin=new Thickness(0,10,0,0);wrap.Children.Add(skin);
-            s.Children.Add(T("小龙女皮肤",15,Ink,true,new Thickness(0,0,0,8)));
-            var p=new CheckBox{Content="淡化翼、尾和服饰的紫色（保留眼睛颜色）",IsChecked=pet.Options.Muted,Foreground=Ink};s.Children.Add(p);
-            p.Checked+=SkinTone;p.Unchecked+=SkinTone;
-            s.Children.Add(Row(Op("从原项目下载",DownloadSkin,true),Op("导入离线皮肤 ZIP…",ImportSkin),StopButton()));
-            skinState=T("",12,Dim,false,new Thickness(0,5,0,0));s.Children.Add(skinState);SkinHint();
-            wrap.Children.Add(T("公开安装包只含原创云朵；原版立绘由社区创作，仅限个人非商业使用。下载由你手动触发，获取 7 张固定版本的 PNG，不会运行原项目程序。",12,Dim,false,new Thickness(1,15,0,0)));
+            var s=new StackPanel();var skin=Box(s);skin.Margin=new Thickness(0,0,0,10);wrap.Children.Insert(3,skin);
+            s.Children.Add(T("桌宠形象",15,Ink,true));
+            choices=new System.Windows.Controls.Primitives.UniformGrid{Columns=3,Margin=new Thickness(0,8,-6,0)};s.Children.Add(choices);
+            skinState=T("",12,Dim,false,new Thickness(0,7,0,0));s.Children.Add(skinState);
+            tone=new CheckBox{Content="淡化龙翼、尾巴和服饰的紫色，保留眼睛颜色",IsChecked=pet.Options.Muted,Foreground=Ink,Margin=new Thickness(0,7,0,0)};s.Children.Add(tone);
+            tone.Checked+=SkinTone;tone.Unchecked+=SkinTone;
+            removeCustom=Op("移除导入",DeleteCustom);
+            s.Children.Add(Row(Op("导入形象…",ImportCustom,true),Op("恢复默认",()=>SelectLook(Looks.Default)),removeCustom,StopButton()));
+            s.Children.Add(T("支持 PNG、JPG 单图或 ZIP 动作包。自定义形象仅保存在这台电脑。",12,Dim));
+            if(!Skin.Embedded){
+                s.Children.Add(Row(Op("获取小龙女立绘",DownloadSkin),Op("载入原版 ZIP…",ImportSkin)));
+                fetchWhale=Row(Op("载入女仆装",()=>DownloadWhale(Looks.MaidId)),Op("载入饭盆头",()=>DownloadWhale(Looks.BasinId)));
+                s.Children.Add(fetchWhale);
+                s.Children.Add(T("公开版不附原画。手动载入的原版立绘仅在本次运行可用；自己的图片可用「导入形象」长期保留。",12,Dim));
+            }
+            SkinHint();
+            wrap.Children.Add(T("小龙女和大肥鱼的立绘来自项目二，仅限个人非商业使用。",12,Dim,false,new Thickness(1,12,0,0)));
             wrap.Children.Add(Row(Button("查看原项目美术许可 ↗",()=>Link(Skin.LicenseUrl))));
             return Scroll(wrap);
         }
-        void SkinTone(object sender,RoutedEventArgs e){pet.Options.Muted=Skin.Muted=((CheckBox)sender).IsChecked==true;pet.Save();RefreshAvatar();}
-        void SkinHint(){Say(skinState,Skin.Present?"已启用原版小龙女。右键桌宠可切换表情。":"当前是云朵外观。下载或导入一次即可使用小龙女。",Skin.Present?Success:Dim);}
-        void ApplySkin(byte[][] files){Skin.Use(files);RefreshAvatar();pet.React(Mood.Happy,2.6);SkinHint();}
+        void SkinTone(object sender,RoutedEventArgs e){pet.Options.Muted=Skin.Muted=tone.IsChecked==true;pet.Save();RefreshLook();}
+        void SelectLook(string id){pet.Choose(id);if(pet.Panel!=this)RefreshLook();}
+        void SkinHint(){
+            choices.Children.Clear();
+            foreach(var key in Looks.All){
+                var id=key;if(!Looks.Available(id))continue;
+                bool active=Looks.Current==id;
+                var button=Button(Looks.Label(id),()=>SelectLook(id));button.Margin=new Thickness(0,0,6,6);button.Padding=new Thickness(2,6,2,6);
+                var content=new StackPanel{HorizontalAlignment=HorizontalAlignment.Center};
+                var preview=new Image{Source=Dragon.Render(192,Mood.Calm,false,id),Width=74,Height=80};
+                RenderOptions.SetBitmapScalingMode(preview,BitmapScalingMode.HighQuality);content.Children.Add(preview);
+                content.Children.Add(T((active?"✓  ":"")+Looks.Label(id),12,active?Deep:Ink,true));button.Content=content;
+                if(active){button.Background=Frost;button.BorderBrush=Accent;}
+                AutomationProperties.SetName(button,Looks.Label(id)+(active?" · 已选":""));choices.Children.Add(button);
+            }
+            if(fetchWhale!=null)fetchWhale.Visibility=Whale.HasHD(Looks.MaidId) && Whale.HasHD(Looks.BasinId)?Visibility.Collapsed:Visibility.Visible;
+            tone.Visibility=Looks.Current==Looks.DragonId?Visibility.Visible:Visibility.Collapsed;
+            removeCustom.Visibility=Looks.Custom!=null?Visibility.Visible:Visibility.Collapsed;
+            var custom=Looks.Custom;
+            string hint=Looks.IsWhale(Looks.Current)?Looks.Label(Looks.Current)+" · "+Whale.SizeDescription(Looks.Current)+" · 七种表情、交替抬脚、趴靠":
+                Looks.Current==Looks.CloudId?"云朵挂件 · 内置矢量外观":
+                Looks.Current==Looks.CustomId?"自定义 · "+custom.Expressions+" 张表情 · "+(custom.StepCount>0?custom.StepCount+" 帧行走":"轻跳步")+" · "+(custom.HasRest?"专属趴姿":"通用趴靠"):
+                Skin.Hd?"白露 · 2304 × 2880 · 七种表情 · 已优化透明边缘":"白露 · 原版七种表情";
+            Say(skinState,hint,Success);
+        }
+        async void ImportCustom(){
+            var dialog=new OpenFileDialog{Filter="形象或动作包|*.png;*.jpg;*.jpeg;*.zip",Title="选择形象图片或 ZIP 动作包",CheckFileExists=true};
+            if(dialog.ShowDialog(this)!=true)return;
+            string file=dialog.FileName;
+            if(Looks.Custom!=null && MessageBox.Show(this,"用新形象替换上次导入的形象？原始文件不受影响。","导入形象",MessageBoxButton.YesNo,MessageBoxImage.Question,MessageBoxResult.No)!=MessageBoxResult.Yes)return;
+            await Run(skinState,"正在检查并导入形象…",async ct=>{
+                var value=await Task.Run(()=>CustomSkin.Import(file,ct),ct);
+                Looks.Custom=value;SelectLook(Looks.CustomId);
+            });
+        }
+        void DeleteCustom(){
+            if(MessageBox.Show(this,"只移除桌宠保存的自定义副本，不删除你选择的源文件。继续吗？","移除形象",MessageBoxButton.YesNo,MessageBoxImage.Question,MessageBoxResult.No)!=MessageBoxResult.Yes)return;
+            try{CustomSkin.Reset();Looks.Custom=null;SelectLook(Looks.Valid(Looks.Current));}catch(Exception ex){Say(skinState,Net.Error(ex),ErrorInk);}
+        }
+        void ApplySkin(byte[][] files){Skin.Use(files);SelectLook(Looks.DragonId);}
+        async void DownloadWhale(string id){
+            if(Whale.Has(id)){SelectLook(id);return;}
+            if(MessageBox.Show(this,"从原项目载入「"+Looks.Label(id)+"」的七张透明立绘？仅供本次运行、个人非商业使用。","大肥鱼外观",MessageBoxButton.YesNo,MessageBoxImage.Information,MessageBoxResult.No)!=MessageBoxResult.Yes)return;
+            await Run(skinState,"正在载入并校验鲸鱼娘立绘…",async ct=>{var pics=await Whale.Download(id,ct);Whale.Use(id,pics);SelectLook(id);});
+        }
         async void DownloadSkin(){
             if(MessageBox.Show(this,"将直接从原项目下载透明立绘。请仅作个人非商业使用。继续吗？","小龙女外观",MessageBoxButton.YesNo,MessageBoxImage.Information)!=MessageBoxResult.Yes)return;
             await Run(skinState,"正在下载并校验七张立绘…",async ct=>ApplySkin(await Skin.Download(ct)));

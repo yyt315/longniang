@@ -30,17 +30,27 @@ namespace Bailu {
         public Profile Plan = new Profile {Base = Net.Official, Responses = true};
         public Profile Api = new Profile {Base = Net.Official, Responses = true};
         public Profile Gateway = new Profile();
-        public Profile Get(int id) {return id==0 ? Plan : id==1 ? Api : Gateway;}
+        // Keep the original persisted indices (0..2) stable across upgrades.
+        public Profile DeepSeek = new Profile {Base=Net.DeepSeek};
+        public Profile Get(int id) {
+            switch(id){case 0:return Plan; case 1:return Api; case 2:return Gateway; case 3:return DeepSeek;}
+            throw new Notice("请选择有效的连接方式。");
+        }
         public void Pin() {
-            if (Active<0 || Active>2) Active=0;
+            if (Active<0 || Active>3) Active=0;
             if(Chat==null)Chat=new Account(); if(Plan==null)Plan=new Profile(); if(Api==null)Api=new Profile(); if(Gateway==null)Gateway=new Profile();
+            if(DeepSeek==null)DeepSeek=new Profile();
+            DeepSeek.Base=Net.DeepSeek;DeepSeek.Responses=false;
             Plan.Base=Api.Base=Net.Official; Plan.Responses=Api.Responses=true; Plan.Key="";
         }
     }
     public sealed class Prefs {
         public double X=-99999, Y=-99999;
-        public int Size=1, SizePercent=0;
-        public bool PhysicalPosition, CrossDisplays=true;
+        public int Size=1, SizePercent=0, ActivityInterval=Rhythm.DefaultPause;
+        public bool PhysicalPosition;
+        public string DisplayId="", Appearance="";
+        public int DoubleClick;
+        public string ChatGPTClient="", DeepSeekClient="";
         public bool Roam=true, Always=true, Nap=true;
         public string Repository=Updates.DefaultRepo; public bool CheckStartup=true, Muted=true;
     }

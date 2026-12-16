@@ -11,18 +11,44 @@ jobs:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           persist-credentials: false
-      - name: Build and validate public MSI
+      - name: Build and validate public installers
         shell: pwsh
         run: |
           $ver = $env:GITHUB_REF_NAME -replace '^v',''
           if ($ver -cne (Get-Content VERSION -Raw).Trim()) { throw 'Tag and VERSION must agree.' }
           if (Test-Path assets/original-skin) { throw 'Personal-use art must not enter a public release.' }
-          ./build.ps1 -Version $ver -Repository $env:GITHUB_REPOSITORY -Public -RunTests
-      - name: Publish stable release
+          ./build.ps1 -Version $ver -Repository $env:GITHUB_REPOSITORY -Public -Bundle -RunTests
+      - name: Publish stable release with offline Setup and OTA MSI
         shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           $ver = $env:GITHUB_REF_NAME.Substring(1)
-          gh release create $env:GITHUB_REF_NAME "dist/Bailu-$ver-x64.msi" --repo $env:GITHUB_REPOSITORY --verify-tag --generate-notes --title "Bailu $ver" --latest
+          gh release create $env:GITHUB_REF_NAME "dist/Bailu-$ver-Setup-x64.exe" "dist/Bailu-$ver-x64.msi" --repo $env:GITHUB_REPOSITORY --verify-tag --generate-notes --title "Bailu $ver" --latest
           if ($LASTEXITCODE) { throw 'GitHub Release was not published.' }
+      - name: Retire superseded 1.1.0 release
+        if: github.repository == 'yyt315/longniang' && github.ref == 'refs/tags/v1.2.1'
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $repo = 'yyt315/longniang'
+          $releaseJson = gh api "repos/$repo/releases/latest"
+          if ($LASTEXITCODE) { throw 'Cannot confirm replacement release.' }
+          $release = $releaseJson | ConvertFrom-Json
+          if ($release.tag_name -cne 'v1.2.1' -or $release.draft -or $release.prerelease) { throw 'Replacement release is not ready.' }
+          foreach ($name in 'Bailu-1.2.1-Setup-x64.exe','Bailu-1.2.1-x64.msi') {
+            $asset = @($release.assets | Where-Object { $_.name -ceq $name -and $_.state -ceq 'uploaded' })
+            $local = Get-FileHash -LiteralPath "dist/$name" -Algorithm SHA256
+            if ($asset.Count -ne 1 -or $asset[0].digest -ine "sha256:$($local.Hash)") { throw 'Replacement asset metadata does not match.' }
+            gh release download v1.2.1 --repo $repo --pattern $name --output "published-$name"
+            if ($LASTEXITCODE -or (Get-FileHash -LiteralPath "published-$name" -Algorithm SHA256).Hash -ne $local.Hash) {
+              throw 'Replacement asset could not be downloaded and verified.'
+            }
+          }
+          $legacyJson = gh api "repos/$repo/releases/tags/v1.1.0"
+          if ($LASTEXITCODE) { throw 'Could not identify the old release; nothing was deleted.' }
+          $legacy = $legacyJson | ConvertFrom-Json
+          if ($legacy.tag_name -cne 'v1.1.0' -or $legacy.id -ne 484426175) { throw 'Old release identity mismatch.' }
+          gh release delete v1.1.0 --repo $repo --yes
+          if ($LASTEXITCODE) { throw 'Could not retire the old release.' }

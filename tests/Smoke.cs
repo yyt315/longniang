@@ -9,6 +9,7 @@ using System.Threading;
 using System.Threading.Tasks;
 using System.Text;
 using System.Net;
+using System.Net.Http;
 using System.Net.Sockets;
 using System.Windows;
 using System.Windows.Media;
@@ -38,11 +39,39 @@ namespace Bailu {
             }
         }
         static void StorageTest(){
-            var book=new Book{Active=2}; book.Api.Key="fake-api-key";book.Gateway.Key="fake-gateway-key";
+            var book=new Book{Active=2}; book.Api.Key="fake-api-key";book.Gateway.Key="fake-gateway-key";book.DeepSeek.Key="fake-deepseek-key";
             Store.Save("test-credentials.bin",book,true);var raw=File.ReadAllBytes(Path.Combine(Store.Root,"test-credentials.bin"));var restored=Store.Load<Book>("test-credentials.bin",true);
-            Check(!Encoding.UTF8.GetString(raw).Contains("fake-gateway-key") && restored.Gateway.Key=="fake-gateway-key" && restored.Api.Key=="fake-api-key","Windows DPAPI credential storage");
-            Store.SavePrefs(new Prefs{CheckStartup=false,Repository=Updates.DefaultRepo,SizePercent=157,PhysicalPosition=true,X=-900,Y=460,CrossDisplays=false});var prefs=Store.Load<Prefs>("desktop.json",false);
-            Check(prefs.Repository==Updates.DefaultRepo && prefs.SizePercent==157 && prefs.PhysicalPosition && prefs.X==-900 && prefs.Y==460 && !prefs.CrossDisplays,"size, physical position and cross-screen preference round trip");
+            Check(!Encoding.UTF8.GetString(raw).Contains("fake-gateway-key") && restored.Gateway.Key=="fake-gateway-key" && restored.Api.Key=="fake-api-key" && restored.DeepSeek.Key=="fake-deepseek-key" && !Encoding.UTF8.GetString(raw).Contains("fake-deepseek-key"),"Windows DPAPI credential storage");
+            Store.SavePrefs(new Prefs{CheckStartup=false,Repository=Updates.DefaultRepo,SizePercent=157,PhysicalPosition=true,X=-900,Y=460,DisplayId="left",Appearance=Looks.MaidId,ActivityInterval=180});var prefs=Store.Load<Prefs>("desktop.json",false);
+            Check(prefs.Repository==Updates.DefaultRepo && prefs.SizePercent==157 && prefs.PhysicalPosition && prefs.X==-900 && prefs.Y==460 && prefs.DisplayId=="left" && prefs.Appearance==Looks.MaidId && Rhythm.Read(prefs)==180,"size, motion interval, physical position, display and appearance round trip");
+        }
+        static void ClientTests(){
+            const string storeApp="Example.ChatGPT_0123456789abc!ChatGPT";
+            const string codex="OpenAI.Codex_2p2nqsd0c76g0!App";
+            string local=Path.Combine(Store.Root,"DeepSeek test client.exe");File.WriteAllBytes(local,new byte[]{0});
+            var started=new List<string>();Action<string> launch=started.Add;
+            var prefs=new Prefs();
+            Store.Save("legacy-click-prefs.json",new {SizePercent=150},false);prefs=Store.Load<Prefs>("legacy-click-prefs.json",false);
+            ClientApps.Dispatch(prefs,launch);prefs.DoubleClick=27;ClientApps.Dispatch(prefs,launch);
+            Check(ClientApps.Read(prefs)==DoubleClickAction.Chat && started.Count==0,"older and malformed preferences default to internal chat without launching anything");
+            prefs.DoubleClick=(int)DoubleClickAction.ChatGPT;
+            Reject(()=>ClientApps.Dispatch(prefs,launch),"unset client does not launch an app or website");
+            ClientApps.SetTarget(prefs,DoubleClickAction.ChatGPT,storeApp);
+            ClientApps.SetTarget(prefs,DoubleClickAction.DeepSeek,local);
+            Store.Save("client-prefs.json",prefs,false);prefs=Store.Load<Prefs>("client-prefs.json",false);
+            ClientApps.Dispatch(prefs,launch);ClientApps.Dispatch(prefs,launch);
+            prefs.DoubleClick=(int)DoubleClickAction.DeepSeek;
+            Store.Save("client-prefs.json",prefs,false);prefs=Store.Load<Prefs>("client-prefs.json",false);
+            ClientApps.Dispatch(prefs,launch);
+            Check(started.SequenceEqual(new[]{storeApp,storeApp,local}) && ClientApps.Target(prefs,DoubleClickAction.ChatGPT)==storeApp,"mode and both targets persist; repeated clicks go straight to the saved client only");
+            File.Delete(local);
+            Reject(()=>ClientApps.Dispatch(prefs,launch),"removed client is not launched");
+            foreach(string invalid in new[]{"https://chatgpt.com","https://chatgpt.com/i.exe","chatgpt://open","C:\\chatgpt.url","C:\\chatgpt.exe -arg","\\\\server\\share\\client.exe",codex})
+                Reject(()=>ClientApps.Validate(invalid),"rejected URL, shortcut, command line, UNC or mistaken Codex target");
+            Check(ClientApps.IsCandidate(DoubleClickAction.ChatGPT,"ChatGPT",storeApp) &&
+                  !ClientApps.IsCandidate(DoubleClickAction.ChatGPT,"ChatGPT",codex) &&
+                  !ClientApps.IsCandidate(DoubleClickAction.DeepSeek,"ChatGPT",storeApp),"start menu labels alone cannot mistake Codex for ChatGPT");
+            Check(Entry.RaiseName!=@"Local\BailuPet.Show.7BBAE7DE","smoke tests are isolated from the running app's single-instance event");
         }
         static void UpdateTests(string msi,string newer){
             Check(Updates.PetMsi(msi,Store.Release),"MSI product family and version match the app");
@@ -106,18 +135,36 @@ namespace Bailu {
                 Check(stopped,"HTTP redirect is not followed with credentials");
             }finally{server.Stop();}
         }
-        static BitmapSource Pose(int edge,double fold,bool walking,bool nap,double t){
-            var visual=new DrawingVisual();using(var c=visual.RenderOpen()){PetCanvas.DrawPose(c,nap?Mood.Sleep:Mood.Calm,t,walking,1,nap,false,false,edge,fold);}
-            var b=new RenderTargetBitmap(256,280,96,96,PixelFormats.Pbgra32);b.Render(visual);return b;
+        static BitmapSource Pose(int edge,double fold,bool walking,bool nap,double t,bool lean=false,int scale=1){
+            var visual=new DrawingVisual();RenderOptions.SetBitmapScalingMode(visual,BitmapScalingMode.HighQuality);
+            using(var c=visual.RenderOpen()){
+                c.PushTransform(new ScaleTransform(scale,scale));
+                PetCanvas.DrawPose(c,nap?Mood.Sleep:Mood.Calm,t,walking,1,nap,false,false,edge,fold,lean,t,scale*320);
+                c.Pop();
+            }
+            var b=new RenderTargetBitmap(256*scale,280*scale,96,96,PixelFormats.Pbgra32);b.Render(visual);return b;
         }
         static int Pixels(BitmapSource b){var p=new byte[256*280*4];b.CopyPixels(p,256*4,0);return Enumerable.Range(0,p.Length/4).Count(i=>p[4*i+3]>64);}
+        static int Sole(BitmapSource b,bool right,int from=105,int at=128,int to=151){
+            int w=b.PixelWidth;var p=new byte[w*b.PixelHeight*4];b.CopyPixels(p,w*4,0);
+            for(int y=b.PixelHeight-1;y>=0;y--)for(int x=(right?at:from)*3;x<(right?to:at)*3;x++)if(p[(y*w+x)*4+3]>160)return y;
+            return -1;
+        }
         static void PoseTests(string skin){
             if(skin!=null){
-                Skin.Use(Skin.Import(skin));Check(Skin.Present,"original PNG hashes and package import");
-                int count=0;for(int i=0;i<7;i++){var b=Skin.Get((Mood)i);if(b.PixelWidth==384 && b.PixelHeight==480)count++;}
-                Check(count==7,"all seven original expressions loaded");
-                var a=new byte[384*480*4];var f=new byte[a.Length];Skin.Muted=true;Skin.Get(Mood.Calm).CopyPixels(a,384*4,0);Skin.Muted=false;Skin.Get(Mood.Calm).CopyPixels(f,384*4,0);
+                Skin.InspectHost(skin);Whale.InspectHost(skin);Check(Skin.Load() && Skin.Embedded,"verified original artwork in the actual EXE");
+                int count=0;int w=Skin.Hd?2304:384;Skin.Muted=false;
+                for(int i=0;i<7;i++){var b=Skin.Get((Mood)i,w);if(b.PixelWidth==w && b.PixelHeight==w*5/4)count++;}
+                Check(count==7,"all seven expressions decode at "+w+" x "+w*5/4);
+                int width=Skin.Get(Mood.Calm).PixelWidth;var a=new byte[width*width*5];var f=new byte[a.Length];Skin.Muted=true;Skin.Get(Mood.Calm).CopyPixels(a,width*4,0);Skin.Muted=false;Skin.Get(Mood.Calm).CopyPixels(f,width*4,0);
                 Check(!a.SequenceEqual(f)&&Enumerable.Range(0,a.Length/4).All(i=>a[i*4+3]==f[i*4+3]),"display colors can be softened without changing PNG opacity");Skin.Muted=true;
+                var left=Pose(0,0,true,false,Math.PI/2,false,3);var right=Pose(0,0,true,false,3*Math.PI/2,false,3);
+                Check(Sole(left,false)>Sole(left,true)+15 && Sole(right,true)>Sole(right,false)+15,"left and right shoes lift alternately, with no static feet behind them");
+                var leaning=Pose(0,0,false,false,0,true,3);
+                Check(Sole(leaning,false)>=837 && Sole(leaning,true)>=837,"both hands touch the ledge");
+            }else{
+                var host=Assembly.ReflectionOnlyLoadFrom(Path.Combine(AppDomain.CurrentDomain.BaseDirectory,"BailuPet.exe"));
+                Check(!host.GetManifestResourceNames().Any(x=>x.StartsWith("Bailu.")),"public host includes no artwork");
             }
             var frame=Pose(0,0,false,false,.2);var walking=Pose(0,0,true,false,.73);
             var a1=new byte[256*280*4];var a2=new byte[a1.Length];frame.CopyPixels(a1,256*4,0);walking.CopyPixels(a2,256*4,0);
@@ -128,8 +175,11 @@ namespace Bailu {
             for(int edge=-1;edge<=1;edge++){
                 int peek=Pixels(Pose(edge,1,false,false,.2));Check(peek>1000 && peek<stand*.68,"peek clips body at edge "+edge);
             }
-            if(skin!=null){
+            if(Preview){
                 string folder=Path.Combine(Store.Root,"poses");Directory.CreateDirectory(folder);
+                for(int i=0;i<8;i++)Dragon.Save(Path.Combine(folder,"stride"+i+".png"),Pose(0,0,true,false,Math.PI*i/4,false,3));
+                Dragon.Save(Path.Combine(folder,"rest.png"),Pose(0,0,false,false,0,true,3));
+                Dragon.Save(Path.Combine(folder,"still.png"),Pose(0,0,false,false,0,false,3));
                 Dragon.Save(Path.Combine(folder,"stand.png"),Pose(0,0,false,false,.2));
                 Dragon.Save(Path.Combine(folder,"nap.png"),Pose(0,0,false,true,.5));
                 Dragon.Save(Path.Combine(folder,"left.png"),Pose(-1,1,false,false,.2));
@@ -139,37 +189,134 @@ namespace Bailu {
                 for(int i=0;i<7;i++)Dragon.Save(Path.Combine(folder,"face"+i+".png"),Dragon.Render(384,(Mood)i,false));
             }
         }
-        static bool In(Rect outer,Rect inner){return inner.Left>=outer.Left && inner.Top>=outer.Top && inner.Right<=outer.Right && inner.Bottom<=outer.Bottom;}
-        static void SafeCrossing(Display from,Display to,int percent,string name){
-            var start=DisplayMap.Home(from,from.Fit(percent));var trip=DisplayMap.Plan(from,to,percent,start);
-            Check(trip!=null && trip.Target==to && In(from.Work,DisplayMap.Frame(trip.Entry,trip.TravelSize)) && In(to.Work,DisplayMap.Frame(trip.Exit,trip.TravelSize)),name+" waypoint placement");
-            bool staysVisible=true;
-            for(int i=0;i<=80;i++){
-                var box=DisplayMap.Frame(trip.Entry+(trip.Exit-trip.Entry)*(i/80.0),trip.TravelSize);
-                foreach(double x in new[]{box.Left+.1,box.Right-.1})foreach(double y in new[]{box.Top+.1,box.Bottom-.1})
-                    staysVisible &= from.Bounds.Contains(new Point(x,y)) || to.Bounds.Contains(new Point(x,y));
-            }
-            Check(staysVisible,name+" crosses only visible desktop pixels");
+        static void WhaleTests(bool embedded){
+            Whale.Load();
+            Check(embedded==Whale.Has(Looks.MaidId) && embedded==Whale.Has(Looks.BasinId),"both whale outfits bundled only in personal host");
+            if(!embedded)return;
+            string old=Looks.Current;
+            try{
+                foreach(var costume in new[]{Looks.MaidId,Looks.BasinId}){
+                    Looks.Current=costume;bool maid=costume==Looks.MaidId;
+                    int width=maid?2263:2381;
+                    var faces=new HashSet<string>();
+                    for(int i=0;i<7;i++){
+                        var art=Whale.Get(costume,(Mood)i,4000);
+                        if(art.PixelWidth!=width || art.PixelHeight!=2880 || art.Format!=PixelFormats.Pbgra32)throw new Exception("Whale HD decode");
+                        var thumb=Dragon.Render(120,(Mood)i,true);
+                        var buf=new byte[120*120*4];thumb.CopyPixels(buf,120*4,0);
+                        using(var sha=SHA256.Create())faces.Add(Convert.ToBase64String(sha.ComputeHash(buf)));
+                    }
+                    Check(Whale.HasHD(costume) && faces.Count==7 && Whale.Get(costume,Mood.Calm,400).PixelWidth==768,"seven distinct HD expressions and DPI decode tiers: "+costume);
+                    var left=Pose(0,0,true,false,Math.PI/2,false,3);
+                    var right=Pose(0,0,true,false,3*Math.PI/2,false,3);
+                    int from=maid?82:98,at=maid?114:128,to=maid?146:159;
+                    int a=Sole(left,false,from,at,to),b=Sole(left,true,from,at,to),d=Sole(right,false,from,at,to),e=Sole(right,true,from,at,to);
+                    Check(b>a+11 && d>e+11,"whale shoes alternately leave the ground: "+costume+" ("+a+","+b+" / "+d+","+e+")");
+                    var lean=Pose(0,0,false,false,0,true,3);
+                    Check(Sole(lean,false,102,128,154)>=837 && Sole(lean,true,102,128,154)>=837,"whale supports both hands at the ledge: "+costume);
+                    Check(Pixels(Pose(0,1,false,false,0))<Pixels(Pose(0,0,false,false,0))*.55,"whale supports edge hiding: "+costume);
+                    if(Preview){
+                        string folder=Path.Combine(Store.Root,"poses");
+                        Dragon.Save(Path.Combine(folder,costume+"-walk-a.png"),left);Dragon.Save(Path.Combine(folder,costume+"-walk-b.png"),right);
+                        Dragon.Save(Path.Combine(folder,costume+"-perch.png"),lean);
+                        Dragon.Save(Path.Combine(folder,costume+"-idle.png"),Pose(0,0,false,false,.2,false,3));
+                    }
+                }
+            }finally{Looks.Current=old;}
         }
+        static void FixtureImage(string name,int w,int h,bool jpeg=false){
+            int stride=w*4, len=stride*h;var p=new byte[len];
+            for(int i=0;i<len;i+=4){p[i]=230;p[i+1]=155;p[i+2]=205;p[i+3]=255;}
+            var image=BitmapSource.Create(w,h,96,96,PixelFormats.Pbgra32,null,p,stride);
+            if(jpeg){var enc=new JpegBitmapEncoder();enc.Frames.Add(BitmapFrame.Create(image));using(var f=File.Create(name))enc.Save(f);}
+            else Dragon.Save(name,image);
+        }
+        static void CustomTests(){
+            var root=Path.Combine(Store.Root,"test-art");Directory.CreateDirectory(root);
+            string tall=Path.Combine(root,"figure.png"),wide=Path.Combine(root,"wide.jpg"),zip=Path.Combine(root,"valid.zip"),bad=Path.Combine(root,"bad.zip");
+            FixtureImage(tall,134,314);FixtureImage(wide,180,78,true);
+            foreach(string file in new[]{zip,bad})if(File.Exists(file))File.Delete(file);
+            var single=CustomSkin.Import(wide,CancellationToken.None);
+            Check(single.Picture(Mood.Grumpy,false,false,0).PixelWidth==180 && single.StepCount==0,"JPG imports with fallback pose and preserved aspect ratio");
+            using(var a=ZipFile.Open(zip,ZipArchiveMode.Create)){
+                a.CreateEntryFromFile(tall,"sub/stand.png");a.CreateEntryFromFile(wide,"rest.jpg");a.CreateEntryFromFile(wide,"walk_10.jpg");a.CreateEntryFromFile(tall,"walk_2.png");a.CreateEntryFromFile(wide,"sad.jpg");
+            }
+            var custom=CustomSkin.Import(zip,CancellationToken.None);
+            Check(custom.StepCount==2 && custom.Expressions==2 && custom.HasRest && custom.Picture(Mood.Calm,true,false,.01).PixelWidth==134 && custom.Picture(Mood.Calm,true,false,-.1).PixelWidth==180,"ZIP recognizes natural walk order, expression alias and native rest frame");
+            var old=Looks.Current; Looks.Custom=custom;
+            try{
+                Looks.Current=Looks.CustomId;
+                Check(Pixels(Pose(0,0,false,true,2))>1500 && Pixels(Pose(0,0,false,false,0,true))>2000,"custom sleep and rest render without a dragon rig");
+                using(var a=ZipFile.Open(bad,ZipArchiveMode.Create))a.CreateEntryFromFile(tall,"../stand.png");
+                Reject(()=>CustomSkin.Import(bad,CancellationToken.None),"ZIP with traversal is rejected without touching active skin");
+                var restored=CustomSkin.Restore();Check(restored!=null && restored.StepCount==2 && restored.Picture(Mood.Tears,false,false,0).PixelWidth==180,"custom skin can be restored from local DPAPI cache");
+                CustomSkin.Reset();Check(CustomSkin.Restore()==null && File.Exists(tall) && File.Exists(zip),"removal clears cache, not original files");
+            }finally{Looks.Current=old;Looks.Custom=null;CustomSkin.Reset();}
+        }
+        sealed class FakeDeepSeek : HttpMessageHandler {
+            internal bool RejectBalance;
+            internal int Calls;
+            protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage r,CancellationToken ct){
+                Calls++;
+                if(r.RequestUri.Host!="api.deepseek.com" || r.RequestUri.Scheme!="https" || r.Headers.Authorization==null ||
+                   r.Headers.Authorization.Scheme!="Bearer" || r.Headers.Authorization.Parameter!="fixture-only-deepseek-key")
+                    throw new Exception("Invalid DeepSeek host or bearer credential");
+                string response;
+                if(r.Method==HttpMethod.Get && r.RequestUri.AbsolutePath=="/models")response="{\"data\":[{\"id\":\"fixture-model\",\"name\":\"Test text\",\"input_modalities\":[\"text\"],\"output_modalities\":[\"text\"]},{\"id\":\"image-only\",\"input_modalities\":[\"image\"]}]}";
+                else if(r.Method==HttpMethod.Post && r.RequestUri.AbsolutePath=="/chat/completions"){
+                    var json=Data.Parse(await r.Content.ReadAsStringAsync());var messages=json.Items("messages");
+                    if(json.Str("model")!="fixture-model" || messages.Length<2 || Data.Obj(messages[1]).Str("content")!="测试" ||
+                        !Data.Obj(messages[0]).Str("content").Contains("鲸鱼娘") || Data.Obj(json.Val("thinking")).Str("type")!="disabled")
+                        throw new Exception("DeepSeek chat sent invalid payload");
+                    response="{\"choices\":[{\"message\":{\"content\":\"已连接\",\"reasoning_content\":\"not shown\"}}]}";
+                }else throw new Exception("Unexpected DeepSeek method or path");
+                return new HttpResponseMessage(RejectBalance?(HttpStatusCode)402:HttpStatusCode.OK){Content=new StringContent(response,Encoding.UTF8,"application/json")};
+            }
+        }
+        static async Task DeepSeekTests(){
+            string old=Looks.Current;Looks.Current=Looks.BasinId;
+            var stub=new FakeDeepSeek();using(var fixture=new HttpClient(stub)){
+                Net.Fixture=fixture;
+                try{
+                    var book=Store.Json.Deserialize<Book>("{\"Active\":2,\"Gateway\":{\"Base\":\"https://fixture.invalid/v1\",\"Key\":\"gateway-credential\"}}");book.Pin();
+                    Check(book.Active==2 && book.Get(2).Key=="gateway-credential" && book.DeepSeek.Base==Net.DeepSeek,"old account files migrate with provider index intact");
+                    try{await Net.Models(book,3,CancellationToken.None);throw new Exception("Accepted blank DeepSeek key");}catch(Notice){Check(stub.Calls==0,"no DeepSeek request without API key");}
+                    book.Active=3;book.DeepSeek.Base="https://untrusted.invalid/v1";book.DeepSeek.Responses=true;book.DeepSeek.Key="fixture-only-deepseek-key";book.Api.Key="must-not-send-other-profile";
+                    var models=await Net.Models(book,3,CancellationToken.None);book.DeepSeek.Model=models.Single().Id;
+                    Check(book.DeepSeek.Base==Net.DeepSeek && !book.DeepSeek.Responses && models[0].Label.Contains("Test text"),"DeepSeek discovery uses official URL, separate key and available text models");
+                    var lines=new List<Line>{new Line("user","测试"),new Line("assistant","上一条"),new Line("user","再问一次")};
+                    var result=await Net.Reply(book,3,lines,null,CancellationToken.None);
+                    Check(result=="已连接" && stub.Calls==2,"DeepSeek uses Chat Completions and shows only the answer");
+                    stub.RejectBalance=true;
+                    try{await Net.Models(book,3,CancellationToken.None);throw new Exception("Accepted a 402 response");}catch(Notice e){Check(e.Message.Contains("余额不足"),"DeepSeek 402 prompts for API balance");}
+                }finally{Net.Fixture=null;Looks.Current=old;}
+            }
+        }
+        static bool In(Rect outer,Rect inner){return inner.Left>=outer.Left && inner.Top>=outer.Top && inner.Right<=outer.Right && inner.Bottom<=outer.Bottom;}
+        static bool Preview{get{return Environment.GetEnvironmentVariable("BAILU_PREVIEW")=="1";}}
         static void DesktopTests(){
+            Check(Rhythm.Read(new Prefs())==240 && Rhythm.Read(new Prefs{ActivityInterval=0})==240 &&
+                Rhythm.Limit(1)==30 && Rhythm.Limit(99999)==900 && Rhythm.Label(75)=="1 分钟 15 秒","activity interval default, bounds and readable units");
             var center=new Display("A",new Rect(0,0,1920,1080),new Rect(0,0,1920,1040),true,96);
             var left=new Display("B",new Rect(-1600,-200,1600,1000),new Rect(-1600,-200,1600,960),false,120);
             var right=new Display("C",new Rect(1920,270,1440,900),new Rect(1920,270,1440,852),false,144);
             var above=new Display("D",new Rect(280,-900,1280,900),new Rect(280,-900,1280,852),false,168);
             var below=new Display("E",new Rect(-400,1080,1600,900),new Rect(-400,1080,1600,850),false,192);
             var away=new Display("F",new Rect(3500,0,800,600),Rect.Empty,false,96);
-            var sliver=new Display("G",new Rect(1920,-900,800,910),Rect.Empty,false,96);
-            var corner=new Display("H",new Rect(1920,1080,800,400),Rect.Empty,false,96);
             var tiny=new Display("I",new Rect(0,0,138,125),new Rect(0,0,138,110),false,240);
             var map=new DisplayMap(new List<Display>{left,center,right,above,below,away});
             Check(map.Primary==center && map.At(new Point(-500,-50))==left && map.At(new Point(0,200))==center && map.At(new Point(1920,300))==right,"negative physical coordinates and exclusive screen seams");
             Check(map.HasNeighborAt(center,-1,new Point(1,240)) && !map.HasNeighborAt(center,-1,new Point(1,850)) && map.HasNeighborAt(center,0,new Point(450,1039)),"interior edge detection does not hide a pet at a screen seam");
-            SafeCrossing(center,left,200,"walk left to an offset 125% display");
-            SafeCrossing(left,center,200,"walk right from an offset 125% display");
-            SafeCrossing(center,right,100,"walk right to a lower 150% display");
-            SafeCrossing(center,above,110,"walk up across a taskbar into negative desktop coordinates");
-            SafeCrossing(center,below,200,"walk down across a taskbar with mixed DPI");
-            Check(DisplayMap.Plan(right,away,100,new Point())==null && DisplayMap.Plan(center,sliver,50,new Point())==null && DisplayMap.Plan(center,corner,100,new Point())==null,"no automatic walk through a desktop gap, corner or too-narrow seam");
+            var r=new Random(33);bool local=true;
+            foreach(var d in map.All)foreach(int percent in new[]{50,100,200}){
+                var sz=d.Fit(percent);var pt=DisplayMap.Home(d,sz);
+                for(int j=0;j<1000;j++){
+                    var q=Rhythm.Stroll(d,sz,pt,r);
+                    local&=In(d.Work,DisplayMap.Frame(q,sz)) && q.Y==pt.Y && Math.Abs(pt.X-q.X)<=Rhythm.Reach(d,sz);
+                    pt=q;
+                }
+            }
+            Check(local,"18,000 local short strolls stay on-screen");
             var original=new Point(400,580);Size oldSize=center.Fit(100),newSize=center.Fit(177);
             Check(center.Fit(50).Width==90 && center.Fit(200).Width==360 && right.Fit(100).Width==270 && tiny.Fit(200).Height<=110,"scale endpoints, monitor DPI and fit on tiny work areas");
             Check(DisplayMap.Dock(center,newSize,original)==original && DisplayMap.Frame(original,oldSize).Bottom==DisplayMap.Frame(original,newSize).Bottom,"resize keeps feet anchored on the current screen");
@@ -181,8 +328,8 @@ namespace Bailu {
             Check(In(right.Work,DisplayMap.Frame(settled,size)),"drop settles fully onto the pointer's display");
             var remaining=new DisplayMap(new List<Display>{center});
             Check(remaining.AtFeet(settled)==center && In(center.Work,DisplayMap.Frame(DisplayMap.Dock(center,oldSize,settled),oldSize)),"unplugged screen position falls back to a surviving work area");
-            var old=Store.Json.Deserialize<Prefs>("{\"X\":-300,\"Y\":400,\"Size\":3}");
-            Check(PetSizing.Read(old)==170 && old.CrossDisplays && PetSizing.SavedFeet(old,1.25)==new Point((-300+153)*1.25,(400+306*PetSizing.Aspect)*1.25),"v1.0 size and legacy logical desktop position migrate");
+            var old=Store.Json.Deserialize<Prefs>("{\"X\":-300,\"Y\":400,\"Size\":3,\"CrossDisplays\":true}");
+            Check(PetSizing.Read(old)==170 && old.DisplayId=="" && PetSizing.SavedFeet(old,1.25)==new Point((-300+153)*1.25,(400+306*PetSizing.Aspect)*1.25),"v1.0 size and legacy logical desktop position migrate");
         }
         static object CallPet(Pet pet,string method,params object[] args){return typeof(Pet).GetMethod(method,BindingFlags.Instance|BindingFlags.NonPublic).Invoke(pet,args);}
         static object PetField(Pet pet,string name){return typeof(Pet).GetField(name,BindingFlags.Instance|BindingFlags.NonPublic).GetValue(pet);}
@@ -190,70 +337,137 @@ namespace Bailu {
             var frame=new DispatcherFrame();var end=new DispatcherTimer(DispatcherPriority.ApplicationIdle){Interval=TimeSpan.FromMilliseconds(ms)};
             end.Tick+=(s,e)=>{end.Stop();frame.Continue=false;};end.Start();Dispatcher.PushFrame(frame);
         }
+        static void PlaceForTest(Pet pet,Display d){
+            CallPet(pet,"Idle");CallPet(pet,"OnDisplay",d,DisplayMap.Home(d,d.Fit(pet.ScalePercent)));
+        }
         static void NativeDesktopTests(Pet pet,Panel panel){
             pet.Options=new Prefs{CheckStartup=false,Roam=false,Nap=false};pet.Panel=panel;
             pet.Show();UiWait(160);var hwnd=new WindowInteropHelper(pet).Handle;var screens=Desktop.Snapshot();
             foreach(var display in screens.All)Console.WriteLine("DISPLAY: "+display.Id+" / "+display.Bounds+" / work "+display.Work+" / "+display.Dpi+" DPI");
             RectangleChecks(pet,hwnd,screens.Primary);
             var testDisplay=screens.All.Last();
-            pet.MoveToDisplay(testDisplay.Id);UiWait(150);var before=Desktop.WindowRect(hwnd);
+            PlaceForTest(pet,testDisplay);UiWait(150);var before=Desktop.WindowRect(hwnd);
             panel.Select(3);
             var slider=(Slider)typeof(Panel).GetField("petScale",BindingFlags.Instance|BindingFlags.NonPublic).GetValue(panel);
             slider.Value=177;UiWait(470);
             var after=Desktop.WindowRect(hwnd);var saved=Store.Load<Prefs>("desktop.json",false);
             Check(before.Bottom==after.Bottom && after.Width==testDisplay.Fit(177).Width && In(testDisplay.Work,after) && saved.SizePercent==177,"live slider resizes on the selected display, anchors the bottom and saves");
             pet.ScaleTo(100);Check(slider.Value==100,"preset size change updates the existing slider");
-            var crossToggle=(CheckBox)typeof(Panel).GetField("crossDisplays",BindingFlags.Instance|BindingFlags.NonPublic).GetValue(panel);
-            crossToggle.IsChecked=false;Check(!pet.Options.CrossDisplays,"settings can disable just the cross-screen walk");pet.SetCrossDisplays(true);
-            Check(crossToggle.IsChecked==true,"menu-style cross-screen toggle updates the settings panel");
             panel.Open(3,testDisplay,new Point(after.Left,after.Top));UiWait(150);
             var panelHwnd=new WindowInteropHelper(panel).Handle;
             Check(In(testDisplay.Work,Desktop.WindowRect(panelHwnd)) && Desktop.Dpi(panelHwnd)==testDisplay.Dpi,"settings panel opens within the pet's display at the correct DPI");
-            panel.Hide();
-            foreach(var display in screens.All)RectangleChecks(pet,hwnd,display);
+            panel.Select(0);UiWait(120);
+            Point at;Size small;bool found=panel.ChatLedge(testDisplay,testDisplay.Fit(100),out at,out small);
+            Check(found,"composer reports a physical top edge on its own display");
+            CallPet(pet,"OnDisplay",testDisplay,at);CallPet(pet,"Rest",Perch.Chat,false);UiWait(200);
+            Check((Act)PetField(pet,"mode")==Act.Rest && Desktop.WindowRect(hwnd).Bottom==at.Y,"nearby pet rests exactly above typing area");
+            pet.ChatReaction(Mood.Happy);pet.ScaleTo(200);UiWait(150);
+            Check((Act)PetField(pet,"mode")==Act.Rest && Desktop.WindowRect(hwnd).Bottom==at.Y,"reply and resize keep the perch");
+            var pr=Desktop.WindowRect(panelHwnd);Desktop.Move(panelHwnd,new Point(pr.Left-18,pr.Top-10));UiWait(150);
+            panel.ChatLedge(testDisplay,testDisplay.Fit(200),out at,out small);
+            Check(Desktop.WindowRect(hwnd).Bottom==at.Y && Math.Abs(Desktop.WindowRect(hwnd).Right-at.X-small.Width/2)<2,"hands follow the moving composer on the same display");
+            pet.ScaleTo(100);
+            var room=Desktop.WindowRect(panelHwnd);
+            var offset=room.Left>testDisplay.Work.Left+105?-80:80;
+            Desktop.Move(panelHwnd,new Point(room.Left+offset,room.Top));UiWait(160);
+            panel.ChatLedge(testDisplay,testDisplay.Fit(100),out at,out small);
+            var lastAt=(Point)PetField(pet,"feet");
+            CallPet(pet,"FinishVisit");
+            Check((Act)PetField(pet,"mode")==Act.Walk &&
+                ((Point)PetField(pet,"feet")-lastAt).Length<2 &&
+                ((Point)PetField(pet,"goal")-lastAt).Length<=Rhythm.Reach(testDisplay,testDisplay.Fit(100))+2,
+                "an automatic visit ends with a short step, never a teleport");
+            CallPet(pet,"Idle");pet.ScaleTo(100);
+            CallPet(pet,"OnDisplay",testDisplay,at);CallPet(pet,"Rest",Perch.Chat,false);UiWait(110);
+            panel.Hide();UiWait(150);
+            double remaining=(double)PetField(pet,"until")-((System.Diagnostics.Stopwatch)PetField(pet,"watch")).Elapsed.TotalSeconds;
+            Check((Act)PetField(pet,"mode")==Act.Idle && remaining>238 && remaining<=240,"hiding chat starts a 240-second rest");
+            pet.SetActivityInterval(90);
+            remaining=(double)PetField(pet,"until")-((System.Diagnostics.Stopwatch)PetField(pet,"watch")).Elapsed.TotalSeconds;
+            Check(remaining>89 && remaining<=90,"adjusting the interval restarts an active idle countdown");
+            pet.ScaleTo(100);
+            foreach(var display in screens.All){
+                RectangleChecks(pet,hwnd,display);
+                CallPet(pet,"Rest",Perch.Taskbar,true);UiWait(90);
+                Check((Act)PetField(pet,"mode")==Act.Rest && Desktop.WindowRect(hwnd).Bottom==display.Work.Bottom,"hands align with work-area bottom on "+display.Id);
+                pet.SetActivityInterval(105);
+                Check((Act)PetField(pet,"mode")==Act.Rest && double.IsPositiveInfinity((double)PetField(pet,"until")),"setting interval does not interrupt a manual ledge pose");
+                CallPet(pet,"Idle");
+            }
             if(screens.All.Length<2){Console.WriteLine("SKIP: host has only one real monitor");return;}
             var source=screens.Primary;var target=screens.All[1];
-            var plan=screens.All.Skip(1).Select(x=>DisplayMap.Plan(source,x,100,DisplayMap.Home(source,source.Fit(100)))).FirstOrDefault(x=>x!=null);
-            if(plan!=null)target=plan.Target;
-            pet.MoveToDisplay(source.Id);UiWait(100);before=Desktop.WindowRect(hwnd);
+            PlaceForTest(pet,source);UiWait(100);before=Desktop.WindowRect(hwnd);
             Point grabbed=new Point(before.Left+before.Width*.5,before.Top+before.Height*.5);
             Point pointer=new Point(target.Work.Left+target.Work.Width*.4,target.Work.Top+target.Work.Height*.45);
             CallPet(pet,"BeginGrab",grabbed);
-            if(plan!=null){
-                Rect box=source.Bounds,neighbor=target.Bounds;Point edge;
-                if(box.Right==neighbor.Left)edge=new Point(neighbor.Left+2,plan.Exit.Y-plan.TravelSize.Height/2);
-                else if(box.Left==neighbor.Right)edge=new Point(neighbor.Right-2,plan.Exit.Y-plan.TravelSize.Height/2);
-                else if(box.Bottom==neighbor.Top)edge=new Point(plan.Exit.X,neighbor.Top+2);
-                else edge=new Point(plan.Exit.X,neighbor.Bottom-2);
+            if(source.Bounds.Left==target.Bounds.Right || source.Bounds.Right==target.Bounds.Left){
+                double seamX=source.Bounds.Left==target.Bounds.Right?target.Bounds.Right-2:target.Bounds.Left+2;
+                Point edge=new Point(seamX,(Math.Max(source.Work.Top,target.Work.Top)+Math.Min(source.Work.Bottom,target.Work.Bottom))*.5);
                 CallPet(pet,"Drag",edge);UiWait(100);Rect seam=Desktop.WindowRect(hwnd);
-                Check(seam.Contains(edge) && seam.IntersectsWith(box) && seam.IntersectsWith(neighbor),"live drag straddles the seam instead of clamping to the departing display");
+                Check(seam.Contains(edge) && seam.IntersectsWith(source.Bounds) && seam.IntersectsWith(target.Bounds),"live drag can straddle a seam");
             }
             CallPet(pet,"Drag",pointer);UiWait(150);after=Desktop.WindowRect(hwnd);
             Check(after.Contains(pointer) && after.Width==target.Fit(100).Width,"live HWND drag moves to the other display at its DPI");
             CallPet(pet,"DropGrab",pointer);UiWait(160);
             Check(In(target.Work,Desktop.WindowRect(hwnd)),"live HWND remains on the destination after mouse release");
-            if(plan==null || screens.All.Length!=2){Console.WriteLine("SKIP: animated real-monitor test requires two displays with a walkable seam");return;}
-            CallPet(pet,"OnDisplay",source,plan.Entry);UiWait(150);
-            typeof(Pet).GetField("localWalks",BindingFlags.Instance|BindingFlags.NonPublic).SetValue(pet,2);
-            typeof(Pet).GetField("until",BindingFlags.Instance|BindingFlags.NonPublic).SetValue(pet,0.0);
-            pet.Options.Roam=true;UiWait(140);pet.Options.Roam=false;
-            Check(PetField(pet,"crossing")!=null,"automatic walk chooses a real shared seam");
-            var time=System.Diagnostics.Stopwatch.StartNew();bool sawSeam=false;
-            while(PetField(pet,"crossing")!=null && time.ElapsedMilliseconds<14000){
-                UiWait(35);Rect r=Desktop.WindowRect(hwnd);
-                sawSeam|=r.IntersectsWith(source.Bounds)&&r.IntersectsWith(target.Bounds)&&!In(source.Bounds,r)&&!In(target.Bounds,r);
+            CallPet(pet,"Recall");UiWait(140);
+            Check(In(target.Work,Desktop.WindowRect(hwnd)),"recall does not transport the pet to another screen");
+            panel.Open(0,source,DisplayMap.Home(source,source.Fit(100)));UiWait(160);
+            Check(!(bool)CallPet(pet,"Rest",Perch.Chat,false) && In(target.Work,Desktop.WindowRect(hwnd)),"chat on a different display cannot attract the pet");
+            panel.Hide();
+            bool safe=true;
+            for(int j=0;j<150;j++){
+                CallPet(pet,"Go",true);
+                if((Act)PetField(pet,"mode")==Act.Walk){
+                    var dest=(Point)PetField(pet,"goal");var pos=(Point)PetField(pet,"feet");
+                    safe&=In(target.Work,DisplayMap.Frame(dest,target.Fit(100))) && (dest-pos).Length<=Rhythm.Reach(target,target.Fit(100))+.6;
+                }
+                CallPet(pet,"Idle");
             }
-            UiWait(100);after=Desktop.WindowRect(hwnd);
-            Check(sawSeam && PetField(pet,"crossing")==null && In(target.Work,after) && after.Width==target.Fit(100).Width,"live timer walked across the seam and settled at the destination DPI");
+            Check(safe,"150 live automatic decisions stay close to the last manual drop");
+            CallPet(pet,"Go",false);UiWait(220);
+            Check((Act)PetField(pet,"mode")==Act.Walk && In(target.Work,Desktop.WindowRect(hwnd)),"manual stroll also stays on the current display");
+            CallPet(pet,"Idle");panel.Hide();
+            var tray=(System.Windows.Forms.NotifyIcon)PetField(pet,"tray");
+            var rightClick=new System.Windows.Forms.MouseEventArgs(System.Windows.Forms.MouseButtons.Right,1,0,0,0);
+            var leftClick=new System.Windows.Forms.MouseEventArgs(System.Windows.Forms.MouseButtons.Left,1,0,0,0);
+            var idleAt=Desktop.WindowRect(hwnd);
+            var listed=ClientApps.Find(DoubleClickAction.ChatGPT);
+            Check(listed.All(x=>!x.Id.StartsWith("OpenAI.Codex_",StringComparison.OrdinalIgnoreCase)),"Windows installed-app picker never lists Codex as ChatGPT");
+            var selected=new List<string>();Action<string> start=selected.Add;
+            CallPet(pet,"HandleDoubleClick",start);UiWait(80);
+            Check(pet.Panel.IsVisible && selected.Count==0,"double-click defaults to the internal chat on desktop");
+            pet.Panel.Hide();
+            pet.Options.DoubleClick=(int)DoubleClickAction.ChatGPT;
+            CallPet(pet,"HandleDoubleClick",start);UiWait(80);
+            var flags=BindingFlags.Instance|BindingFlags.NonPublic;
+            Check(pet.Panel.IsVisible && (int)typeof(Panel).GetField("page",flags).GetValue(pet.Panel)==3 && selected.Count==0,
+                "unconfigured external action opens settings without running a client");
+            pet.Panel.Hide();
+            pet.Options.ChatGPTClient="Example.ChatGPT_0123456789abc!ChatGPT";
+            CallPet(pet,"HandleDoubleClick",start);UiWait(80);
+            Check(selected.SequenceEqual(new[]{pet.Options.ChatGPTClient}) && !pet.Panel.IsVisible,"configured double-click launches only the selected external client");
+            idleAt=Desktop.WindowRect(hwnd);
+            CallPet(pet,"TrayClick",tray,rightClick);
+            Check(pet.Panel==null || !pet.Panel.IsVisible,"tray right-click does not open the main window");
+            CallPet(pet,"TrayClick",tray,leftClick);UiWait(130);
+            var opened=pet.Panel;
+            int page=(int)typeof(Panel).GetField("page",BindingFlags.Instance|BindingFlags.NonPublic).GetValue(opened);
+            Check(opened.IsVisible && page==0 && Desktop.WindowRect(hwnd)==idleAt,"tray left-click opens chat without moving the pet");
+            opened.Select(3);opened.WindowState=WindowState.Minimized;UiWait(80);
+            CallPet(pet,"TrayClick",tray,leftClick);UiWait(130);
+            page=(int)typeof(Panel).GetField("page",BindingFlags.Instance|BindingFlags.NonPublic).GetValue(opened);
+            Check(opened==pet.Panel && opened.IsVisible && opened.WindowState==WindowState.Normal && page==0 && Desktop.WindowRect(hwnd)==idleAt,
+                "tray left-click restores the existing window and returns to chat");
         }
         static void RectangleChecks(Pet pet,IntPtr hwnd,Display display){
-            pet.MoveToDisplay(display.Id);UiWait(150);var actual=Desktop.WindowRect(hwnd);var size=display.Fit(pet.ScalePercent);
+            PlaceForTest(pet,display);UiWait(150);var actual=Desktop.WindowRect(hwnd);var size=display.Fit(pet.ScalePercent);
             Check(actual==DisplayMap.Frame(DisplayMap.Home(display,size),size) && Desktop.Dpi(hwnd)==display.Dpi && Math.Abs(pet.ActualWidth*VisualTreeHelper.GetDpi(pet).DpiScaleX-actual.Width)<2,
                 "native frame and WPF rendering agree on "+display.Id+" at "+display.Dpi+" DPI");
         }
         static void PanelTests(bool preview){
             var app=new Application{ShutdownMode=ShutdownMode.OnExplicitShutdown};
-            var pet=new Pet();var panel=new Panel(pet);
+            var pet=new Pet();pet.SetActivityInterval(Rhythm.DefaultPause);var panel=new Panel(pet);
             var frame=(FrameworkElement)panel.Content;
             var size=new Size(610,650);bool pass=true;
             for(int page=0;page<4;page++){
@@ -265,15 +479,34 @@ namespace Bailu {
                 }
             }
             Check(pass,"all four WPF pages can build and lay out");
-            if(Environment.GetEnvironmentVariable("BAILU_DISPLAY_SMOKE")=="1"){try{NativeDesktopTests(pet,panel);}finally{pet.Shutdown();UiWait(60);}}else panel.Stop();
+            panel.Select(3);var flags=BindingFlags.Instance|BindingFlags.NonPublic;
+            var click=(ComboBox)typeof(Panel).GetField("doubleClickAction",flags).GetValue(panel);
+            Check(click.Items.Count==3 && click.SelectedIndex==0,"three visible double-click options; initial selection is internal chat");
+            click.SelectedIndex=1;
+            Check(Store.Load<Prefs>("desktop.json",false).DoubleClick==1,"selecting ChatGPT immediately saves the preference");
+            click.SelectedIndex=2;
+            Check(Store.Load<Prefs>("desktop.json",false).DoubleClick==2,"later switching to DeepSeek replaces the preference");
+            click.SelectedIndex=0;
+            var interval=(Slider)typeof(Panel).GetField("activityInterval",flags).GetValue(panel);
+            interval.Value=135;pet.Save();
+            Check(pet.ActivityInterval==135 && Store.Load<Prefs>("desktop.json",false).ActivityInterval==135,"interval slider applies and saves the selected value");
+            pet.SetActivityInterval(Rhythm.DefaultPause);
+            panel.Select(1);
+            var backend=(ComboBox)typeof(Panel).GetField("backend",flags).GetValue(panel);backend.SelectedIndex=3;
+            var section=(WrapPanel)typeof(Panel).GetField("deepSeekFields",flags).GetValue(panel);
+            var gateway=(StackPanel)typeof(Panel).GetField("gatewayFields",flags).GetValue(panel);
+            Check(section.Visibility==Visibility.Visible && gateway.Visibility==Visibility.Collapsed,"DeepSeek has independent login link and no editable gateway address");
+            if(preview){frame.Measure(size);frame.Arrange(new Rect(new Point(0,0),size));frame.UpdateLayout();var vis=new RenderTargetBitmap(610,650,96,96,PixelFormats.Pbgra32);vis.Render(frame);Dragon.Save(Path.Combine(Store.Root,"poses","panel-deepseek.png"),vis);}
+            if(Environment.GetEnvironmentVariable("BAILU_DISPLAY_SMOKE")=="1"){pet.Panel=panel;try{NativeDesktopTests(pet,panel);}finally{pet.Shutdown();UiWait(60);}}else panel.Stop();
         }
         [STAThread] public static int Main(string[] args){
             Console.OutputEncoding=Encoding.UTF8;
             try{
-                DesktopTests();OAuthTest();StorageTest();ParserTests();GatewayTest().GetAwaiter().GetResult();
+                DesktopTests();OAuthTest();StorageTest();ClientTests();ParserTests();GatewayTest().GetAwaiter().GetResult();
                 UpdateTests(args[0],args.Length>2?args[2]:null);
-                PoseTests(args.Length>1?args[1]:null);
-                PanelTests(args.Length>1);
+                string skin=args.Length>1?args[1]:null;
+                PoseTests(skin);WhaleTests(skin!=null);CustomTests();DeepSeekTests().GetAwaiter().GetResult();
+                PanelTests(Preview);
                 return 0;
             }catch(Exception ex){Console.Error.WriteLine(ex.ToString());return 1;}
         }

@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.IO;
 using System.Collections.Generic;
 using System.Reflection;
@@ -27,14 +27,73 @@ namespace Bailu {
             "58cda3dd5ce4a8b3f96701ba1c8de50d20b0b94692a58f91f68da7110933d357"};
         static string Cached {get{return Path.Combine(Store.Root,"reference-skin.zip");}}
         static readonly byte[] PngHeader={137,80,78,71,13,10,26,10,0,0,0,13,73,72,68,82,0,0,1,128,0,0,1,224};
-        static BitmapSource[] Original,Soft;
+        static readonly string[] HdDigests={
+            "a53a70bbcf2bcaf720297ab271ddda269d920d22c6bd0556785bdc0902c576ec",
+            "4f7afd24d8ae78953c526547573d5a4338ce5edcbf6597d1cd088d9d0528d0c6",
+            "e6717848f42f2434a03ca13565dc8fbc7f2909232fb90b33452578113557260f",
+            "25aa5742a600972737fb481fec266eeeac9a2c65c18d08a2ecb5144ee8f8a2ee",
+            "6e17ccea1d44ea93d75fef10e255ab4ae1f0392e84091f5aa1a7fb1e454d3b50",
+            "4b0f5c557219b795eeed21c47335e809307d48f862dd156f9763b2ffab31a922",
+            "f27b9c15ee95272402eddb63e90d4c6a0b6b4d4cb9609f8c774d21a72f4a5a22"};
+        static Assembly host;
+        static byte[][] imported;
+        static readonly Dictionary<int,BitmapSource> images=new Dictionary<int,BitmapSource>();
         internal static bool Muted=true;
-        internal static bool Present {get{return Original!=null;}}
-        internal static BitmapSource Get(Mood m){return !Present?null:(Muted?Soft:Original)[(int)m];}
+        internal static bool Present {get{return Embedded || imported!=null;}}
+        internal static bool Embedded {get;private set;}
+        internal static bool Hd {get;private set;}
+        static Stream Resource(int index,bool hd){
+            return host.GetManifestResourceStream("Bailu."+(hd?"hd.":"original.")+Names[index]+".png");
+        }
+        static bool KnownSkinOnly(string file){
+            // Never remove a user archive with other data, or a link to another location.
+            if((File.GetAttributes(file)&FileAttributes.ReparsePoint)!=0)return false;
+            using(var zip=ZipFile.OpenRead(file))if(zip.Entries.Count!=Names.Length)return false;
+            ReadZip(file);return true;
+        }
         internal static bool Load(){
-            foreach(string f in new[]{Cached,Path.Combine(AppDomain.CurrentDomain.BaseDirectory,"reference-skin.zip")}){
-                try{if(File.Exists(f)){var data=ReadZip(f);Use(data);if(f!=Cached){try{Save(data);}catch{}}return true;}}catch{ /* Optional art; the offline desktop pet still works. */ }
-            }return false;
+            if(Present)return true;
+            if(host==null)host=Assembly.GetEntryAssembly();
+            using(var probe=Resource(0,false))Embedded=probe!=null;
+            if(Embedded){
+                using(var probe=Resource(0,true))Hd=probe!=null;
+                for(int i=0;i<Names.Length;i++){
+                    using(var data=Resource(i,false))Verify(Read(data,440000),i);
+                    if(Hd)using(var pic=Resource(i,true))using(var sha=SHA256.Create()){
+                        if(!BitConverter.ToString(sha.ComputeHash(pic)).Replace("-","").Equals(HdDigests[i],StringComparison.OrdinalIgnoreCase))throw new Notice("内置高清立绘校验失败。");
+                    }
+                }
+                Get(Mood.Calm);
+                try{if(File.Exists(Cached) && KnownSkinOnly(Cached))File.Delete(Cached);}catch{/* A locked or custom archive is left intact. */}
+                return true;
+            }
+            // Public builds can still open an existing 1.1 installation's art. Never write new loose art.
+            try{if(File.Exists(Cached)){Use(ReadZip(Cached));return true;}}catch{}
+            return false;
+        }
+#if TEST_BUILD
+        internal static void InspectHost(string file){host=Assembly.ReflectionOnlyLoadFrom(file);}
+#endif
+        // Decode directly to a small set of physical-pixel tiers. Avoid a full-resolution
+        // WPF resize on every animation tick or allocations for every slider step.
+        internal static BitmapSource Get(Mood mood,int want=384){
+            if(!Present)return null;
+            int w=!Hd?384:want<=768?768:want<=1152?1152:want<=1536?1536:2304;
+            int i=(int)mood,key=w*32+(Muted?16:0)+i;
+            BitmapSource hit;if(images.TryGetValue(key,out hit))return hit;
+            using(var stream=Embedded?Resource(i,Hd):new MemoryStream(imported[i])){
+                var pic=new BitmapImage();pic.BeginInit();pic.CacheOption=BitmapCacheOption.OnLoad;pic.DecodePixelWidth=w;
+                pic.StreamSource=stream;pic.EndInit();pic.Freeze();
+                var ready=Muted?Tone(pic):pic;
+                // Interpolate associated colours so invisible pixels cannot make a dark fringe.
+                var premul=new FormatConvertedBitmap(ready,PixelFormats.Pbgra32,null,0);
+                var data=new byte[w*ready.PixelHeight*4];premul.CopyPixels(data,w*4,0);
+                hit=BitmapSource.Create(w,ready.PixelHeight,96,96,PixelFormats.Pbgra32,null,data,w*4);hit.Freeze();
+            }
+            long used=(long)hit.PixelWidth*hit.PixelHeight;
+            foreach(var image in images.Values)used+=(long)image.PixelWidth*image.PixelHeight;
+            if(used>20000000 || images.Count>=10)images.Clear();
+            images[key]=hit;return hit;
         }
         static byte[] Read(Stream src,long limit){using(var dest=new MemoryStream()){
             byte[] buf=new byte[8192];int n;while((n=src.Read(buf,0,buf.Length))!=0){if(dest.Length+n>limit)throw new Notice("皮肤图片大小异常。");dest.Write(buf,0,n);}return dest.ToArray();}}
@@ -56,16 +115,7 @@ namespace Bailu {
                 }
             }return raw;
         }
-        static void Save(byte[][] raw){
-            Directory.CreateDirectory(Store.Root);string temp=Cached+"."+Guid.NewGuid().ToString("N")+".tmp";
-            try {
-                using(var zip=ZipFile.Open(temp,ZipArchiveMode.Create))for(int i=0;i<Names.Length;i++){
-                    var e=zip.CreateEntry(Names[i]+".png",CompressionLevel.Fastest);using(var data=e.Open())data.Write(raw[i],0,raw[i].Length);
-                }
-                if(File.Exists(Cached))File.Replace(temp,Cached,null);else File.Move(temp,Cached);
-            }finally{if(File.Exists(temp))File.Delete(temp);}
-        }
-        internal static byte[][] Import(string file){var raw=ReadZip(file);Save(raw);return raw;}
+        internal static byte[][] Import(string file){return ReadZip(file);}
         internal static Task<byte[][]> Download(CancellationToken ct){return Task.Run(()=>{
             byte[][] raw=new byte[Names.Length][];
             for(int i=0;i<raw.Length;i++){
@@ -77,23 +127,20 @@ namespace Bailu {
                 }
                 Verify(raw[i],i);
             }
-            ct.ThrowIfCancellationRequested();Save(raw);return raw;
+            ct.ThrowIfCancellationRequested();return raw;
         },ct);}
         internal static void Use(byte[][] raw){
-            var original=new BitmapSource[7];var soft=new BitmapSource[7];
-            for(int i=0;i<raw.Length;i++){
-                using(var src=new MemoryStream(raw[i])) original[i]=BitmapFrame.Create(src,BitmapCreateOptions.PreservePixelFormat,BitmapCacheOption.OnLoad);
-                original[i].Freeze();soft[i]=Tone(original[i]);
-            } Original=original; Soft=soft;
+            if(Embedded)return;
+            imported=raw;images.Clear();
         }
         static BitmapSource Tone(BitmapSource src){
-            var rgba=new FormatConvertedBitmap(src,PixelFormats.Bgra32,null,0); int w=rgba.PixelWidth,h=rgba.PixelHeight;
+            var rgba=new FormatConvertedBitmap(src,PixelFormats.Bgra32,null,0); int w=rgba.PixelWidth,h=rgba.PixelHeight,k=w/384;
             var pix=new byte[w*h*4];rgba.CopyPixels(pix,w*4,0);
             for(int y=0;y<h;y++)for(int x=0;x<w;x++){
                 int i=(y*w+x)*4,b=pix[i],g=pix[i+1],r=pix[i+2];
                 if(pix[i+3]<3 || b<130 || b-g<7 || r-g<1)continue;
                 // The eyes stay violet; wing, tail and fabric are moved toward silver white.
-                if(x>=110 && x<=265 && y>=174 && y<=224)continue;
+                if(x>=110*k && x<=265*k && y>=174*k && y<=224*k)continue;
                 double f=.48*Math.Min(1,(b-g)/20.0)*Math.Min(1,(b-130)/42.0);
                 pix[i]=(byte)Math.Min(255,b+4*f);pix[i+1]=(byte)Math.Min(255,g+(b-g)*f+11*f);pix[i+2]=(byte)Math.Min(255,r+(b-r)*f+4*f);
             }

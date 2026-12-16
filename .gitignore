@@ -3,6 +3,7 @@ dist/
 assets/original-skin/
 reference-skin.zip
 *-personal-x64.msi
+*-personal-Setup-x64.exe
 *.wixpdb
 *.user
 .env

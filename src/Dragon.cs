@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.IO;
 using System.Windows;
 using System.Windows.Media;
@@ -27,11 +27,23 @@ namespace Bailu {
             var blush=Paint(0xffedbfd0);c.DrawEllipse(blush,null,new Point(98,192),6,2.8);c.DrawEllipse(blush,null,new Point(158,192),6,2.8);
             if(portrait)c.Pop();
         }
-        internal static void Draw(DrawingContext c,Mood m,double t,bool walk,int dir,bool nap,bool drag,bool greet,bool portrait=false){
-            var art=Skin.Get(nap?Mood.Sleep:m);
+        internal static void Draw(DrawingContext c,Mood m,double t,bool walk,int dir,bool nap,bool drag,bool greet,bool portrait=false,bool lean=false,double phase=0,int pixels=384,string look=null){
+            if(look==null)look=Looks.Current;
+            if(Looks.IsWhale(look) && Whale.Has(look)){Whale.Draw(c,look,m,t,walk,dir,nap,drag,greet,portrait,lean,phase,pixels);return;}
+            if(look==Looks.CustomId && Looks.Custom!=null){Looks.DrawCustom(c,m,t,walk,dir,nap,drag,greet,portrait,lean,phase);return;}
+            var art=look==Looks.DragonId?Skin.Get(walk?Mood.Calm:nap?Mood.Sleep:m,pixels):null;
+            if(lean){
+                if(art!=null)Rig.Lean(c,art,t);
+                else {c.PushTransform(new TranslateTransform(0,58));Pendant(c,m,t,false);c.Pop();}
+                return;
+            }
             if(portrait){
                 if(art==null) {c.PushTransform(new ScaleTransform(1.25,1.25,128,75));Pendant(c,m,t,true);c.Pop();}
                 else {c.PushClip(new RectangleGeometry(new Rect(0,0,256,256)));c.DrawImage(art,new Rect(0,0,256,320));c.Pop();}return;
+            }
+            if(walk && art!=null){
+                c.DrawEllipse(Shadow,null,new Point(128,254),39,3.4);
+                Rig.Stride(c,art,dir,phase);return;
             }
             double step=walk?Math.Sin(t*10.8):0, hop=walk?Math.Abs(step)*6:greet?Math.Max(0,Math.Sin(t*8))*5:0;
             double breath=Math.Sin(t*(nap?1.55:2.45));
@@ -42,18 +54,19 @@ namespace Bailu {
             if(nap)c.PushClip(new RectangleGeometry(new Rect(0,0,256,232)));
             if(art==null)Pendant(c,m,t,false);else c.DrawImage(art,new Rect(26,9,204,255));
             if(nap)c.Pop();c.Pop();c.Pop();c.Pop();
-            if(nap){
+            if(nap)Sleeping(c,t);
+        }
+        internal static void Sleeping(DrawingContext c,double t){
                 c.DrawGeometry(Silver,Ink,SleepCloud);c.PushTransform(new TranslateTransform(0,-4));c.DrawGeometry(White,Ink,SleepCloud);c.Pop();
                 for(int j=0;j<3;j++){
                     double a=(t*.52+j/3.0)%1;c.PushOpacity(Math.Sin(Math.PI*a));
                     var text=new FormattedText("z",CultureInfo.InvariantCulture,FlowDirection.LeftToRight,new Typeface("Segoe UI Semibold"),11+12*a,Purple,1.0);
                     c.DrawText(text,new Point(170+52*a,99-67*a));c.Pop();
                 }
-            }
         }
         internal static DrawingImage GenericIcon(){if(icon==null){var g=new DrawingGroup();using(var dc=g.Open()) {dc.DrawRectangle(Brushes.Transparent,null,new Rect(0,0,256,256));dc.PushTransform(new ScaleTransform(1.35,1.35,128,118));Pendant(dc,Mood.Calm,0,true);dc.Pop();}g.Freeze();icon=new DrawingImage(g);icon.Freeze();}return icon;}
-        internal static BitmapSource Render(int width,Mood mood,bool portrait){
-            var visual=new DrawingVisual();using(var ctx=visual.RenderOpen()){ctx.PushTransform(new ScaleTransform(width/256.0,width/256.0));Draw(ctx,mood,0,false,1,false,false,false,portrait);}
+        internal static BitmapSource Render(int width,Mood mood,bool portrait,string look=null){
+            var visual=new DrawingVisual();RenderOptions.SetBitmapScalingMode(visual,BitmapScalingMode.HighQuality);using(var ctx=visual.RenderOpen()){ctx.PushTransform(new ScaleTransform(width/256.0,width/256.0));Draw(ctx,mood,0,false,1,false,false,false,portrait,false,0,width,look);}
             var result=new RenderTargetBitmap(width,portrait?width:(int)(width*280/256.0),96,96,PixelFormats.Pbgra32);result.Render(visual);result.Freeze();return result;
         }
         internal static void Save(string file,BitmapSource b){var enc=new PngBitmapEncoder();enc.Frames.Add(BitmapFrame.Create(b));using(var stream=File.Create(file))enc.Save(stream);}

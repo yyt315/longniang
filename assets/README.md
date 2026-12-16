@@ -1,10 +1,8 @@
-# 原版美术（本机个人版）
+# 社区美术与个人版
 
-原项目：`3108944309zpc-ctrl/baifanyu-xiaolongnv`，素材固定到提交 `6101706b979b509b9df4d1bdaaade6ae0538cdb6`。
+- 上游：[白饭鱼 & 小龙女](https://github.com/3108944309zpc-ctrl/baifanyu-xiaolongnv/tree/6101706b979b509b9df4d1bdaaade6ae0538cdb6)，固定提交 `6101706b979b509b9df4d1bdaaade6ae0538cdb6`。
+- 大肥鱼的角色、美术和交互原作者为 [LIN428924379](https://github.com/LIN428924379)；小龙女来自衍生版。见上游 README 的作者及素材说明。
+- 上游 [LICENSE](https://github.com/3108944309zpc-ctrl/baifanyu-xiaolongnv/blob/6101706b979b509b9df4d1bdaaade6ae0538cdb6/LICENSE) 将美术排除在 MIT 代码许可之外，仅允许个人非商业使用。本仓库和公开安装包不包含这些美术。请勿重新公开上传个人版安装包或其中的素材。公开版由用户主动从固定上游地址载入原图到本次运行的内存。
+- 个人版的 `BailuPet.exe` 内嵌三套表情图的原件和高清处理版本，不随安装目录散发 PNG 或 ZIP。高清版本为对原画的放大和透明边缘优化，不是另一个角色或重画的立绘。
 
-本机个人版的 `assets/original-skin/` 保留七张未经修改的 384 × 480 透明 PNG。程序默认只在**显示时**减淡非瞳孔区域的紫色；外观设置取消勾选即可按原色显示。公开项目不含这七张图，应用内可以由个人从原仓库下载。
-
-美术是社区同人创作，版权归原权利人，不包含在本项目的 MIT 代码许可内。原项目的许可说明把素材限为个人非商业使用。请不要把这里的原画、包含原画的源码包、个人版安装包或预览重新上传为公开 Release，除非已取得公开再分发许可。
-
-- [上游说明与致谢](https://github.com/3108944309zpc-ctrl/baifanyu-xiaolongnv/tree/6101706b979b509b9df4d1bdaaade6ae0538cdb6#素材与致谢)
-- [上游许可](https://github.com/3108944309zpc-ctrl/baifanyu-xiaolongnv/blob/6101706b979b509b9df4d1bdaaade6ae0538cdb6/LICENSE)
+本地构建若已取得授权并备齐对应校验值的文件，龙娘 PNG 放在 `assets/original-skin/`，其高清图在 `hd/`；大肥鱼在 `assets/original-skin/whale/maid/` 和 `assets/original-skin/whale/basin/`，各自带 `hd/`。构建完成后可由可信个人安装包中的宿主复用资源，无需保留散图。此树已纳入 `.gitignore`，不得提交。

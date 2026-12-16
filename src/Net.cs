@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.IO;
@@ -22,7 +22,14 @@ namespace Bailu {
     }
     internal static class Net {
         internal const string Official="https://api.openai.com/v1";
-        internal const string Prompt="你是名叫白露的白色小龙娘，住在用户的 Windows 桌面上。自然亲切，默认用简短中文回复，认真回答问题，不声称能看到屏幕、操作电脑或读取文件。";
+        internal const string DeepSeek="https://api.deepseek.com";
+        internal static string Prompt {get{return "你是"+Looks.Persona+"，住在用户的 Windows 桌面上。自然亲切，默认用简短中文回复，认真回答问题，不声称能看到屏幕、操作电脑或读取文件。";}}
+        // The documented DeepSeek endpoints have no gateway prefix. Never derive an official
+        // destination from an editable gateway field or a stored URL.
+        static string Root(Book book,int id){return id==3?DeepSeek:id==2?Base(book.Gateway.Base):Official;}
+#if TEST_BUILD
+        internal static HttpClient Fixture;
+#endif
         static readonly HttpClient Client=new HttpClient(new HttpClientHandler {
             AllowAutoRedirect=false,UseCookies=false,UseDefaultCredentials=false,
             AutomaticDecompression=DecompressionMethods.GZip|DecompressionMethods.Deflate
@@ -52,10 +59,15 @@ namespace Bailu {
                 req.Headers.UserAgent.ParseAdd("BailuPet/"+Store.Release);
                 if(!String.IsNullOrWhiteSpace(key)) req.Headers.Authorization=new AuthenticationHeaderValue("Bearer",key);
                 req.Content=body;
-                using(var reply=await Client.SendAsync(req,HttpCompletionOption.ResponseHeadersRead,cancel).ConfigureAwait(false)) {
+                var transport=Client;
+#if TEST_BUILD
+                transport=Fixture??Client;
+#endif
+                using(var reply=await transport.SendAsync(req,HttpCompletionOption.ResponseHeadersRead,cancel).ConfigureAwait(false)) {
                     int status=(int)reply.StatusCode;
                     if(status>=300 && status<400)throw new Notice("接口要求重定向。为保护账号，请直接填写最终地址。");
                     if(status==401) throw new Notice(plan?"ChatGPT 授权无效或已过期，请重新登录。":"认证失败 (401)，请检查该服务的密钥。");
+                    if(status==402) throw new Notice("API 余额不足 (402)，请检查当前开放平台账户的余额。");
                     if(status==403) throw new Notice(plan?"该账户或工作区未允许使用 ChatGPT 套餐，请检查授权或改用 API。":"没有访问权限 (403)，请检查账号、网关与模型权限。");
                     if(status==429) throw new Notice("用量已达上限或请求过快 (429)，请检查当前套餐或余额。");
                     if(status==404) throw new Notice("找不到接口或模型 (404)。请检查路径、接口类型和模型 ID。");
@@ -115,13 +127,18 @@ namespace Bailu {
                 if(book.Chat.Until<Store.Now+90){await OAuth.Refresh(book.Chat,ct);Store.SaveBook(book);}
                 return book.Chat.Access;
             }
-            string url=Base(p.Base);
+            string url=Root(book,id);
+            if(id==3 && String.IsNullOrWhiteSpace(p.Key))throw new Notice("请填写在 DeepSeek 开放平台创建的 API Key，而不是网页登录密码。");
             if(String.IsNullOrWhiteSpace(p.Key) && !new Uri(url).IsLoopback)throw new Notice("请填写该服务的 API Key。");
             return p.Key;
         }
         internal static List<ModelChoice> ModelCatalog(Dictionary<string,object> o,int id){
             IEnumerable<ModelChoice> raw;
             if(id==0)raw=o.Items("models").Select(Data.Obj).Where(x=>x.Str("visibility")=="list").Select(x=>new ModelChoice(x.Str("slug"),x.Str("display_name")));
+            else if(id==3)raw=o.Items("data").Select(Data.Obj)
+                .Where(x=>(x.Items("input_modalities").Length==0 || x.Items("input_modalities").Contains("text")) &&
+                    (x.Items("output_modalities").Length==0 || x.Items("output_modalities").Contains("text")))
+                .Select(x=>new ModelChoice(x.Str("id"),x.Str("name")));
             else raw=o.Items("data").Select(x=>new ModelChoice(Data.Obj(x).Str("id"),""));
             var r=raw.Where(x=>x.Id.Length>0 && x.Id.Length<=180).GroupBy(x=>x.Id).Select(g=>g.First()).Take(800).ToList();
             if(r.Count==0)throw new Notice("服务没有返回可用模型，请手动填写模型 ID。");
@@ -129,7 +146,7 @@ namespace Bailu {
         }
         internal static async Task<List<ModelChoice>> Models(Book b,int id,CancellationToken ct){
             string key=await Token(b,id,ct);
-            return ModelCatalog(Data.Parse(await Http(Base(b.Get(id).Base)+"/models",null,key,ct,id==0)),id);
+            return ModelCatalog(Data.Parse(await Http(Root(b,id)+"/models",null,key,ct,id==0)),id);
         }
         internal static string Pick(List<ModelChoice> models){
             if(models.Count==0)return "";
@@ -138,11 +155,17 @@ namespace Bailu {
         }
         internal static async Task<string> Reply(Book b,int id,List<Line> history,Action<string> emit,CancellationToken ct){
             Profile p=b.Get(id); if(p.Model.Trim().Length==0)throw new Notice("请选择模型，或先获取模型列表。");
+            string persona=Prompt;
             string key=await Token(b,id,ct);
             object body;
-            if(p.Responses)body=new {model=p.Model,instructions=Prompt,input=history,store=false,stream=id==0};
-            else {var lines=new List<Line>{new Line("system",Prompt)}; lines.AddRange(history);body=new {model=p.Model,messages=lines,stream=false};}
-            string path=Base(p.Base)+(p.Responses?"/responses":"/chat/completions");
+            if(p.Responses)body=new {model=p.Model,instructions=persona,input=history,store=false,stream=id==0};
+            else {
+                var lines=new List<Line>{new Line("system",persona)};lines.AddRange(history);
+                // Only text replies are retained; a lightweight chat does not need a reasoning transcript.
+                if(id==3)body=new {model=p.Model,messages=lines,stream=false,thinking=new {type="disabled"}};
+                else body=new {model=p.Model,messages=lines,stream=false};
+            }
+            string path=Root(b,id)+(p.Responses?"/responses":"/chat/completions");
             var payload=new StringContent(Store.Json.Serialize(body),Encoding.UTF8,"application/json");
             string result=Extract(Data.Parse(await Http(path,payload,key,ct,id==0,id==0?(emit??(s=>{})):null)));
             if(String.IsNullOrWhiteSpace(result))throw new Notice("服务未返回文字，不能确认连接。请检查模型是否支持文本聊天。");

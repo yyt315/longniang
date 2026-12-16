@@ -22,12 +22,14 @@ namespace Bailu {
         readonly Button[] nav=new Button[4];
         readonly FrameworkElement[] sheets=new FrameworkElement[4];
         readonly Image avatar=new Image{Width=54,Height=54,Stretch=Stretch.Uniform};
+        TextBlock subtitle;
         CancellationTokenSource busy;
         bool closing;
         int page;
         internal Panel(Pet owner){
             pet=owner; Title="白露桌宠";Width=610;Height=690;MinWidth=470;MinHeight=515;WindowStartupLocation=WindowStartupLocation.Manual;Background=Bg;
             FontFamily=new FontFamily("Microsoft YaHei UI, Segoe UI");FontSize=13;Foreground=Ink;
+            RenderOptions.SetBitmapScalingMode(avatar,BitmapScalingMode.HighQuality);
             Icon=Dragon.GenericIcon();RefreshAvatar();
             try{book=Store.Load<Book>("account.bin",true)??new Book();book.Pin();}catch{book=new Book();}
             var root=new Grid{Background=Bg};root.RowDefinitions.Add(new RowDefinition{Height=GridLength.Auto});root.RowDefinitions.Add(new RowDefinition{Height=GridLength.Auto});root.RowDefinitions.Add(new RowDefinition());
@@ -36,13 +38,14 @@ namespace Bailu {
             var header=new DockPanel{LastChildFill=true};var badge=new Border{Width=54,Height=54,CornerRadius=new CornerRadius(16),Background=Paper,Child=avatar,ClipToBounds=true};
             DockPanel.SetDock(badge,Dock.Left);header.Children.Add(badge);
             var v=new StackPanel{Orientation=Orientation.Vertical,Margin=new Thickness(14,0,0,0),VerticalAlignment=VerticalAlignment.Center};
-            v.Children.Add(T("白露桌宠",24,Ink,true));v.Children.Add(T("BAILU  /  桌面上的小龙女",11,Deep,false,new Thickness(1,3,0,0)));header.Children.Add(v);mast.Child=header;root.Children.Add(mast);
+            v.Children.Add(T("白露桌宠",24,Ink,true));subtitle=T("BAILU   /   "+Looks.Label(Looks.Current),11,Deep,false,new Thickness(1,3,0,0));v.Children.Add(subtitle);header.Children.Add(v);mast.Child=header;root.Children.Add(mast);
             var bar=new UniformGrid{Columns=4,Margin=new Thickness(18,14,18,3)};string[] labels={"聊天","账号与连接","版本更新","外观与活动"};
             for(int i=0;i<nav.Length;i++){int n=i;nav[i]=Button(labels[i],()=>Select(n));nav[i].Margin=new Thickness(5,0,5,0);bar.Children.Add(nav[i]);}
             Grid.SetRow(bar,1);root.Children.Add(bar);Grid.SetRow(host,2);root.Children.Add(host);Content=root;
             Closing+=(s,e)=>{if(!closing){e.Cancel=true;Hide();}};
         }
         internal void Open(int target,Display screen,Point from){
+            if(WindowState==WindowState.Minimized)WindowState=WindowState.Normal;
             Select(target);
             if(!IsVisible){
                 // Keep all of the settings (including the scroll viewer) reachable on small high-DPI screens.
@@ -69,7 +72,11 @@ namespace Bailu {
             for(int i=0;i<nav.Length;i++){nav[i].Background=i==page?Accent:Paper;nav[i].Foreground=i==page?Paper:Ink;nav[i].BorderBrush=i==page?Accent:Divider;}
             if(page==0)RefreshChat();if(page==1)AccountHint();
         }
-        internal void RefreshAvatar(){avatar.Source=Skin.Present?(ImageSource)Dragon.Render(144,Mood.Calm,true):Dragon.GenericIcon();}
+        internal void RefreshAvatar(){avatar.Source=Dragon.Render(144,Mood.Calm,true);}
+        internal void RefreshLook(){
+            RefreshAvatar();subtitle.Text="BAILU   /   "+Looks.Label(Looks.Current);RefreshChat();
+            if(skinState!=null)SkinHint();
+        }
         internal void Stop(){closing=true;if(busy!=null)busy.Cancel();Close();}
         async Task Run(TextBlock status,string wait,Func<CancellationToken,Task> work,int timeout=95000){
             if(busy!=null){Say(status,"正在处理另一项操作。可先点「取消」再重试。",ErrorInk);return;}

@@ -1,8 +1,8 @@
-﻿<?xml version="1.0" encoding="UTF-8"?>
+<?xml version="1.0" encoding="UTF-8"?>
 <Wix xmlns="http://schemas.microsoft.com/wix/2006/wi">
   <Product Id="*" Name="白露桌宠" Language="2052" Codepage="936" Version="$(var.Version)" Manufacturer="BailuPet" UpgradeCode="964C48A0-EBDD-4EFF-8E91-5C1B9CA4E57D">
     <Package InstallerVersion="500" Compressed="yes" InstallScope="perUser" Platform="x64" InstallPrivileges="limited" SummaryCodepage="936" Keywords="Installer" Description="白露桌宠 · Windows x64" />
-    <MajorUpgrade AllowSameVersionUpgrades="no" Schedule="afterInstallInitialize" DowngradeErrorMessage="此电脑已有较新版本的白露桌宠。" />
+    <MajorUpgrade AllowSameVersionUpgrades="no" Schedule="afterInstallExecute" DowngradeErrorMessage="此电脑已有较新版本的白露桌宠。" />
     <MediaTemplate EmbedCab="yes" />
     <Property Id="ARPPRODUCTICON" Value="Bailu.ico" />
     <Icon Id="Bailu.ico" SourceFile="$(var.Icon)" />
@@ -19,7 +19,7 @@
       <Publish Dialog="ExitDialog" Control="Finish" Event="DoAction" Value="LaunchPet" Order="1">WIXUI_EXITDIALOGOPTIONALCHECKBOX = 1 AND NOT Installed</Publish>
     </UI>
     <Directory Id="TARGETDIR" Name="SourceDir">
-      <Directory Id="LocalAppDataFolder"><Directory Id="UserPrograms" Name="Programs"><Directory Id="INSTALLFOLDER" Name="BailuPet" /></Directory><Directory Id="PersonalData" Name="BailuPet" /></Directory>
+      <Directory Id="LocalAppDataFolder"><Directory Id="UserPrograms" Name="Programs"><Directory Id="INSTALLFOLDER" Name="BailuPet" /></Directory></Directory>
       <Directory Id="ProgramMenuFolder"><Directory Id="PetMenu" Name="白露桌宠" /></Directory>
     </Directory>
     <DirectoryRef Id="INSTALLFOLDER">
@@ -28,16 +28,10 @@
         <RegistryValue Root="HKCU" Key="Software\BailuPet\Installer" Name="Files" Type="integer" Value="1" KeyPath="yes" />
         <RemoveFolder Id="RemovePetFolder" On="uninstall" />
       </Component>
-    </DirectoryRef>
-    <?ifdef PersonalSkin ?>
-    <DirectoryRef Id="PersonalData">
-      <Component Id="PersonalSkinFile" Guid="5CCEDBE9-1608-4BD5-810B-39E6309EA62B" Win64="yes" Permanent="yes">
-        <File Id="SkinZip" Name="reference-skin.zip" Source="$(var.PersonalSkin)" KeyPath="no" />
-        <RegistryValue Root="HKCU" Key="Software\BailuPet\Installer" Name="PersonalSkin" Type="integer" Value="1" KeyPath="yes" />
-        <RemoveFolder Id="RemoveSkinFolder" On="uninstall" />
+      <Component Id="PetCore" Guid="C82CD4DD-C01C-42EF-8605-AF3B713CC2D2" Win64="yes">
+        <File Id="CoreDll" Source="$(var.Core)" KeyPath="yes" />
       </Component>
     </DirectoryRef>
-    <?endif ?>
     <DirectoryRef Id="PetMenu">
       <Component Id="PetLinks" Guid="BA0E72CE-1B32-4F2A-B55F-41EB06C0009C" Win64="yes">
         <Shortcut Id="PetMenuLink" Name="白露桌宠" Target="[INSTALLFOLDER]BailuPet.exe" WorkingDirectory="INSTALLFOLDER" Icon="Bailu.ico" />
@@ -48,9 +42,7 @@
     <Feature Id="Pet" Title="白露桌宠" Level="1" Absent="disallow">
       <ComponentRef Id="PetFiles" />
       <ComponentRef Id="PetLinks" />
-      <?ifdef PersonalSkin ?>
-      <ComponentRef Id="PersonalSkinFile" />
-      <?endif ?>
+      <ComponentRef Id="PetCore" />
     </Feature>
   </Product>
 </Wix>

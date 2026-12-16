@@ -1,0 +1,52 @@
+<?xml version="1.0" encoding="utf-8"?>
+<WixLocalization Culture="zh-cn" Language="2052" xmlns="http://schemas.microsoft.com/wix/2006/localization">
+  <String Id="Caption">[WixBundleName] 安装程序</String>
+  <String Id="Title">[WixBundleName]</String>
+  <String Id="InstallVersion">版本 [WixBundleVersion]</String>
+  <String Id="ConfirmCancelMessage">确定取消安装吗？</String>
+  <String Id="ExecuteUpgradeRelatedBundleMessage">上一版本</String>
+  <String Id="HelpHeader">安装帮助</String>
+  <String Id="HelpText">默认安装程序。/repair 修复，/uninstall 卸载，/layout [目录] 解出离线安装文件。
+/passive 显示精简界面，/quiet 静默运行，/norestart 不自动重启，/log [文件] 指定日志位置。</String>
+  <String Id="HelpCloseButton">关闭</String>
+  <String Id="InstallAcceptCheckbox">我同意许可条款</String>
+  <String Id="InstallOptionsButton">选项</String>
+  <String Id="InstallInstallButton">安装</String>
+  <String Id="InstallCloseButton">关闭</String>
+  <String Id="OptionsHeader">安装选项</String>
+  <String Id="OptionsLocationLabel">安装位置：</String>
+  <String Id="OptionsBrowseButton">浏览</String>
+  <String Id="OptionsOkButton">确定</String>
+  <String Id="OptionsCancelButton">取消</String>
+  <String Id="ProgressHeader">正在安装</String>
+  <String Id="ProgressLabel">当前步骤：</String>
+  <String Id="OverallProgressPackageText">正在检查组件…</String>
+  <String Id="ProgressCancelButton">取消</String>
+  <String Id="ModifyHeader">修改安装</String>
+  <String Id="ModifyRepairButton">修复</String>
+  <String Id="ModifyUninstallButton">卸载</String>
+  <String Id="ModifyCloseButton">关闭</String>
+  <String Id="SuccessRepairHeader">修复完成</String>
+  <String Id="SuccessUninstallHeader">卸载完成</String>
+  <String Id="SuccessInstallHeader">安装完成</String>
+  <String Id="SuccessHeader">安装完成</String>
+  <String Id="SuccessLaunchButton">打开白露</String>
+  <String Id="SuccessRestartText">请重启电脑后再使用白露桌宠。</String>
+  <String Id="SuccessRestartButton">立即重启</String>
+  <String Id="SuccessCloseButton">关闭</String>
+  <String Id="FailureHeader">安装失败</String>
+  <String Id="FailureInstallHeader">安装失败</String>
+  <String Id="FailureUninstallHeader">卸载失败</String>
+  <String Id="FailureRepairHeader">修复失败</String>
+  <String Id="FailureHyperlinkLogText">请检查错误后重试。可查看 &lt;a href="#"&gt;日志&lt;/a&gt;。</String>
+  <String Id="FailureRestartText">请重启电脑以完成回滚。</String>
+  <String Id="FailureRestartButton">立即重启</String>
+  <String Id="FailureCloseButton">关闭</String>
+  <String Id="FilesInUseHeader">文件正在使用</String>
+  <String Id="FilesInUseLabel">以下程序正在使用需要更新的文件：</String>
+  <String Id="FilesInUseCloseRadioButton">关闭这些程序并尝试重新启动。</String>
+  <String Id="FilesInUseDontCloseRadioButton">不关闭程序，下次重启后应用更新。</String>
+  <String Id="FilesInUseOkButton">确定</String>
+  <String Id="FilesInUseCancelButton">取消</String>
+  <String Id="ErrorFailNoActionReboot">系统需要重启，本次未执行安装。</String>
+</WixLocalization>
