@@ -1,0 +1,14 @@
+.build/
+dist/
+assets/original-skin/
+reference-skin.zip
+*-personal-x64.msi
+*.wixpdb
+*.user
+.env
+account.bin
+runtime/
+
+# Windows local development
+*.userprefs
+*.tmp

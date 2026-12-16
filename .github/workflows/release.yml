@@ -1,0 +1,28 @@
+name: Windows Release
+on:
+  push:
+    tags: ['v*']
+permissions:
+  contents: write
+jobs:
+  build-release:
+    runs-on: windows-2025
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Build and validate public MSI
+        shell: pwsh
+        run: |
+          $ver = $env:GITHUB_REF_NAME -replace '^v',''
+          if ($ver -cne (Get-Content VERSION -Raw).Trim()) { throw 'Tag and VERSION must agree.' }
+          if (Test-Path assets/original-skin) { throw 'Personal-use art must not enter a public release.' }
+          ./build.ps1 -Version $ver -Repository $env:GITHUB_REPOSITORY -Public -RunTests
+      - name: Publish stable release
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $ver = $env:GITHUB_REF_NAME.Substring(1)
+          gh release create $env:GITHUB_REF_NAME "dist/Bailu-$ver-x64.msi" --repo $env:GITHUB_REPOSITORY --verify-tag --generate-notes --title "Bailu $ver" --latest
+          if ($LASTEXITCODE) { throw 'GitHub Release was not published.' }

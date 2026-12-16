@@ -1,0 +1,79 @@
+﻿param(
+    [string]$Version,
+    [string]$Repository,
+    [string]$OutputDir,
+    [string]$WixDir,
+    [string]$PersonalSkin,
+    [switch]$Public,
+    [switch]$RunTests
+)
+$ErrorActionPreference='Stop'
+Set-StrictMode -Version Latest
+if(!$Version){$Version=(Get-Content -LiteralPath (Join-Path $PSScriptRoot 'VERSION') -Raw).Trim()}
+if(!$Repository){$Repository=(Get-Content -LiteralPath (Join-Path $PSScriptRoot 'UPDATE-REPOSITORY') -Raw).Trim()}
+if($Version -notmatch '^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$'){throw 'Expected MAJOR.MINOR.PATCH.'}
+$v=[version]$Version
+if($v.Major -gt 255 -or $v.Minor -gt 255 -or $v.Build -gt 65535){throw 'Version exceeds Windows Installer limits.'}
+if($Repository -notmatch '^[A-Za-z0-9][A-Za-z0-9-]{0,38}/[A-Za-z0-9_-][A-Za-z0-9_.-]{0,99}$'){throw 'Expected owner/repository.'}
+if(!$OutputDir){$OutputDir=Join-Path $PSScriptRoot 'dist'}
+$Out=(New-Item -ItemType Directory -Force -Path $OutputDir).FullName
+$Build=(New-Item -ItemType Directory -Force -Path (Join-Path $PSScriptRoot '.build') ).FullName
+if($Public -and $PersonalSkin){throw 'Public build cannot include personal-use artwork.'}
+$art=Join-Path $PSScriptRoot 'assets\original-skin'
+if(!$Public -and !$PersonalSkin -and (Test-Path -LiteralPath $art)){
+    $names=@('stand','happy','shy','surprised','angry','sad_teary','sleepy_confused')
+    $files=@($names | ForEach-Object {Join-Path $art "$_.png"})
+    foreach($file in $files){if(!(Test-Path -LiteralPath $file -PathType Leaf)){throw "Missing original sprite: $file"}}
+    $PersonalSkin=Join-Path $Build 'reference-skin.zip'
+    Compress-Archive -LiteralPath $files -DestinationPath $PersonalSkin -Force
+}
+if($PersonalSkin){$PersonalSkin=(Resolve-Path -LiteralPath $PersonalSkin).ProviderPath}
+. (Join-Path $PSScriptRoot 'src\Compiler.ps1')
+if(!(Test-Path "$fx\csc.exe")){throw 'Windows .NET Framework 4.8 x64 compiler was not found.'}
+if(!$WixDir){
+    $Url='https://github.com/wixtoolset/wix3/releases/download/wix3141rtm/wix314-binaries.zip'
+    $Expected='6AC824E1642D6F7277D0ED7EA09411A508F6116BA6FAE0AA5F2C7DAA2FF43D31'
+    $WixDir=Join-Path $Build 'wix314'
+    $cache=Join-Path $Build 'wix314-binaries.zip'
+    if(!(Test-Path -LiteralPath (Join-Path $WixDir 'light.exe'))){
+        if(!(Test-Path -LiteralPath $cache)){Invoke-WebRequest -UseBasicParsing -Uri $Url -OutFile $cache -TimeoutSec 130}
+        if((Get-FileHash -LiteralPath $cache -Algorithm SHA256).Hash -ne $Expected){throw 'WiX download SHA-256 does not match.'}
+        Expand-Archive -LiteralPath $cache -DestinationPath $WixDir -Force
+    }
+}
+$src=Join-Path $PSScriptRoot 'src'
+$assembly=Join-Path $Build 'Version.g.cs'
+@"
+using System.Reflection;
+[assembly: AssemblyVersion("$Version.0")]
+[assembly: AssemblyFileVersion("$Version.0")]
+[assembly: AssemblyInformationalVersion("$Version")]
+"@ | Set-Content -LiteralPath $assembly -Encoding ASCII
+$repoFile=Join-Path $Build 'repo.txt'
+Set-Content -LiteralPath $repoFile -Encoding ASCII -Value $Repository
+$app=@(Get-ChildItem -LiteralPath $src -Filter '*.cs' -File | Where-Object Name -ne 'ArtTool.cs' | ForEach-Object FullName)
+$artTool=Join-Path $Build 'GenArt.exe';$Icon=Join-Path $Build 'Bailu.ico';$Exe=Join-Path $Build 'BailuPet.exe'
+& "$fx\csc.exe" @refs /target:exe /main:Bailu.ArtTool "/resource:$repoFile,repo.txt" "/out:$artTool" @app (Join-Path $src 'ArtTool.cs') $assembly
+if($LASTEXITCODE){throw "Icon tool build failed: $LASTEXITCODE"}
+& $artTool $Icon
+if($LASTEXITCODE){throw "Icon generation failed: $LASTEXITCODE"}
+& "$fx\csc.exe" @refs /target:winexe /main:Bailu.Entry "/win32manifest:$src\App.manifest" "/win32icon:$Icon" "/resource:$repoFile,repo.txt" "/out:$Exe" @app $assembly
+if($LASTEXITCODE){throw "App build failed: $LASTEXITCODE"}
+$edition=if($PersonalSkin){'-personal'}else{''}
+$msi=Join-Path $Out "Bailu-$Version$edition-x64.msi"
+$wixobj=Join-Path $Build "Bailu$edition.wixobj"
+$installer=Join-Path $PSScriptRoot 'installer'
+$candle=@('-nologo','-arch','x64','-ext','WixNetFxExtension',"-dVersion=$Version","-dExe=$Exe","-dIcon=$Icon","-dLicense=$installer\Install.rtf")
+if($PersonalSkin){$candle+="-dPersonalSkin=$PersonalSkin"}
+& (Join-Path $WixDir 'candle.exe') @candle -out $wixobj (Join-Path $installer 'Bailu.wxs')
+if($LASTEXITCODE){throw "WiX compile failed: $LASTEXITCODE"}
+& (Join-Path $WixDir 'light.exe') -nologo -ext WixUIExtension -ext WixNetFxExtension -cultures:zh-cn -sice:ICE38 -sice:ICE64 -sice:ICE91 -spdb -out $msi $wixobj
+if($LASTEXITCODE){throw "MSI link/validation failed: $LASTEXITCODE"}
+if($RunTests){
+    $smoke=Join-Path $Build 'Smoke.exe';$suite=Join-Path $PSScriptRoot 'tests\Smoke.cs'
+    & "$fx\csc.exe" @refs /target:exe /main:Bailu.Smoke /define:TEST_BUILD "/win32manifest:$src\App.manifest" "/resource:$repoFile,repo.txt" "/out:$smoke" @app $suite $assembly
+    if($LASTEXITCODE){throw "Test build failed: $LASTEXITCODE"}
+    if($PersonalSkin){& $smoke $msi $PersonalSkin}else{& $smoke $msi}
+    if($LASTEXITCODE){throw "Smoke tests failed: $LASTEXITCODE"}
+}
+Get-Item -LiteralPath $msi
