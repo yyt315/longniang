@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Linq;
 using System.Collections.Generic;
 using System.Windows;
@@ -7,6 +7,7 @@ using System.Windows.Controls.Primitives;
 using System.Windows.Media;
 using System.Windows.Media.Effects;
 using System.Windows.Input;
+using System.Windows.Interop;
 using System.Windows.Threading;
 using System.Threading;
 using System.Threading.Tasks;
@@ -36,17 +37,31 @@ namespace Bailu {
             DockPanel.SetDock(badge,Dock.Left);header.Children.Add(badge);
             var v=new StackPanel{Orientation=Orientation.Vertical,Margin=new Thickness(14,0,0,0),VerticalAlignment=VerticalAlignment.Center};
             v.Children.Add(T("白露桌宠",24,Ink,true));v.Children.Add(T("BAILU  /  桌面上的小龙女",11,Deep,false,new Thickness(1,3,0,0)));header.Children.Add(v);mast.Child=header;root.Children.Add(mast);
-            var bar=new UniformGrid{Columns=4,Margin=new Thickness(18,14,18,3)};string[] labels={"聊天","账号与连接","版本更新","外观皮肤"};
+            var bar=new UniformGrid{Columns=4,Margin=new Thickness(18,14,18,3)};string[] labels={"聊天","账号与连接","版本更新","外观与活动"};
             for(int i=0;i<nav.Length;i++){int n=i;nav[i]=Button(labels[i],()=>Select(n));nav[i].Margin=new Thickness(5,0,5,0);bar.Children.Add(nav[i]);}
             Grid.SetRow(bar,1);root.Children.Add(bar);Grid.SetRow(host,2);root.Children.Add(host);Content=root;
             Closing+=(s,e)=>{if(!closing){e.Cancel=true;Hide();}};
         }
-        internal void Open(int target,Rect screen,Point from){
+        internal void Open(int target,Display screen,Point from){
+            Select(target);
             if(!IsVisible){
-                Left=Math.Max(screen.Left,Math.Min(from.X+18,screen.Right-Width-10));
-                Top=Math.Max(screen.Top,Math.Min(from.Y-Height*.47,screen.Bottom-Height-10));
+                // Keep all of the settings (including the scroll viewer) reachable on small high-DPI screens.
+                double maxWidth=Math.Max(1,Math.Floor(screen.Work.Width/screen.Scale));
+                double maxHeight=Math.Max(1,Math.Floor(screen.Work.Height/screen.Scale));
+                MinWidth=Math.Min(470,maxWidth);MinHeight=Math.Min(515,maxHeight);
+                if(Width>maxWidth)Width=maxWidth;if(Height>maxHeight)Height=maxHeight;
+                var handle=new WindowInteropHelper(this).EnsureHandle();
+                Desktop.Move(handle,PanelOrigin(screen,from,Width*screen.Scale,Height*screen.Scale));
+                Show();
+                Rect actual=Desktop.WindowRect(handle);
+                if(!actual.IsEmpty)Desktop.Move(handle,PanelOrigin(screen,from,actual.Width,actual.Height));
             }
-            Select(target); Show();Activate();
+            Activate();
+        }
+        static Point PanelOrigin(Display screen,Point from,double width,double height){
+            Rect work=screen.Work;double inset=10*screen.Scale;
+            return new Point(DisplayMap.Clamp(from.X+18*screen.Scale,work.Left,work.Right-width-inset),
+                DisplayMap.Clamp(from.Y-height*.47,work.Top,work.Bottom-height-inset));
         }
         internal void Select(int target){
             page=target;if(sheets[page]==null)sheets[page]=page==0?BuildChat():page==1?BuildConnect():page==2?BuildUpdate():BuildSkin();

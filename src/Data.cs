@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Text;
 using System.Collections.Generic;
 using System.Globalization;
@@ -39,7 +39,8 @@ namespace Bailu {
     }
     public sealed class Prefs {
         public double X=-99999, Y=-99999;
-        public int Size=1;
+        public int Size=1, SizePercent=0;
+        public bool PhysicalPosition, CrossDisplays=true;
         public bool Roam=true, Always=true, Nap=true;
         public string Repository=Updates.DefaultRepo; public bool CheckStartup=true, Muted=true;
     }

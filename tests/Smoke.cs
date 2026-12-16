@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.IO;
 using System.IO.Compression;
 using System.Linq;
@@ -13,6 +13,9 @@ using System.Net.Sockets;
 using System.Windows;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
+using System.Windows.Controls;
+using System.Windows.Interop;
+using System.Windows.Threading;
 
 namespace Bailu {
     internal static class Smoke {
@@ -38,7 +41,8 @@ namespace Bailu {
             var book=new Book{Active=2}; book.Api.Key="fake-api-key";book.Gateway.Key="fake-gateway-key";
             Store.Save("test-credentials.bin",book,true);var raw=File.ReadAllBytes(Path.Combine(Store.Root,"test-credentials.bin"));var restored=Store.Load<Book>("test-credentials.bin",true);
             Check(!Encoding.UTF8.GetString(raw).Contains("fake-gateway-key") && restored.Gateway.Key=="fake-gateway-key" && restored.Api.Key=="fake-api-key","Windows DPAPI credential storage");
-            Store.SavePrefs(new Prefs{CheckStartup=false,Repository=Updates.DefaultRepo});Check(Store.Load<Prefs>("desktop.json",false).Repository==Updates.DefaultRepo,"desktop preferences round trip");
+            Store.SavePrefs(new Prefs{CheckStartup=false,Repository=Updates.DefaultRepo,SizePercent=157,PhysicalPosition=true,X=-900,Y=460,CrossDisplays=false});var prefs=Store.Load<Prefs>("desktop.json",false);
+            Check(prefs.Repository==Updates.DefaultRepo && prefs.SizePercent==157 && prefs.PhysicalPosition && prefs.X==-900 && prefs.Y==460 && !prefs.CrossDisplays,"size, physical position and cross-screen preference round trip");
         }
         static void UpdateTests(string msi,string newer){
             Check(Updates.PetMsi(msi,Store.Release),"MSI product family and version match the app");
@@ -135,6 +139,118 @@ namespace Bailu {
                 for(int i=0;i<7;i++)Dragon.Save(Path.Combine(folder,"face"+i+".png"),Dragon.Render(384,(Mood)i,false));
             }
         }
+        static bool In(Rect outer,Rect inner){return inner.Left>=outer.Left && inner.Top>=outer.Top && inner.Right<=outer.Right && inner.Bottom<=outer.Bottom;}
+        static void SafeCrossing(Display from,Display to,int percent,string name){
+            var start=DisplayMap.Home(from,from.Fit(percent));var trip=DisplayMap.Plan(from,to,percent,start);
+            Check(trip!=null && trip.Target==to && In(from.Work,DisplayMap.Frame(trip.Entry,trip.TravelSize)) && In(to.Work,DisplayMap.Frame(trip.Exit,trip.TravelSize)),name+" waypoint placement");
+            bool staysVisible=true;
+            for(int i=0;i<=80;i++){
+                var box=DisplayMap.Frame(trip.Entry+(trip.Exit-trip.Entry)*(i/80.0),trip.TravelSize);
+                foreach(double x in new[]{box.Left+.1,box.Right-.1})foreach(double y in new[]{box.Top+.1,box.Bottom-.1})
+                    staysVisible &= from.Bounds.Contains(new Point(x,y)) || to.Bounds.Contains(new Point(x,y));
+            }
+            Check(staysVisible,name+" crosses only visible desktop pixels");
+        }
+        static void DesktopTests(){
+            var center=new Display("A",new Rect(0,0,1920,1080),new Rect(0,0,1920,1040),true,96);
+            var left=new Display("B",new Rect(-1600,-200,1600,1000),new Rect(-1600,-200,1600,960),false,120);
+            var right=new Display("C",new Rect(1920,270,1440,900),new Rect(1920,270,1440,852),false,144);
+            var above=new Display("D",new Rect(280,-900,1280,900),new Rect(280,-900,1280,852),false,168);
+            var below=new Display("E",new Rect(-400,1080,1600,900),new Rect(-400,1080,1600,850),false,192);
+            var away=new Display("F",new Rect(3500,0,800,600),Rect.Empty,false,96);
+            var sliver=new Display("G",new Rect(1920,-900,800,910),Rect.Empty,false,96);
+            var corner=new Display("H",new Rect(1920,1080,800,400),Rect.Empty,false,96);
+            var tiny=new Display("I",new Rect(0,0,138,125),new Rect(0,0,138,110),false,240);
+            var map=new DisplayMap(new List<Display>{left,center,right,above,below,away});
+            Check(map.Primary==center && map.At(new Point(-500,-50))==left && map.At(new Point(0,200))==center && map.At(new Point(1920,300))==right,"negative physical coordinates and exclusive screen seams");
+            Check(map.HasNeighborAt(center,-1,new Point(1,240)) && !map.HasNeighborAt(center,-1,new Point(1,850)) && map.HasNeighborAt(center,0,new Point(450,1039)),"interior edge detection does not hide a pet at a screen seam");
+            SafeCrossing(center,left,200,"walk left to an offset 125% display");
+            SafeCrossing(left,center,200,"walk right from an offset 125% display");
+            SafeCrossing(center,right,100,"walk right to a lower 150% display");
+            SafeCrossing(center,above,110,"walk up across a taskbar into negative desktop coordinates");
+            SafeCrossing(center,below,200,"walk down across a taskbar with mixed DPI");
+            Check(DisplayMap.Plan(right,away,100,new Point())==null && DisplayMap.Plan(center,sliver,50,new Point())==null && DisplayMap.Plan(center,corner,100,new Point())==null,"no automatic walk through a desktop gap, corner or too-narrow seam");
+            var original=new Point(400,580);Size oldSize=center.Fit(100),newSize=center.Fit(177);
+            Check(center.Fit(50).Width==90 && center.Fit(200).Width==360 && right.Fit(100).Width==270 && tiny.Fit(200).Height<=110,"scale endpoints, monitor DPI and fit on tiny work areas");
+            Check(DisplayMap.Dock(center,newSize,original)==original && DisplayMap.Frame(original,oldSize).Bottom==DisplayMap.Frame(original,newSize).Bottom,"resize keeps feet anchored on the current screen");
+            var cursor=new Point(1940,485);Point grip=new Point(.3,.65);Size size=right.Fit(130);
+            var dragged=DisplayMap.Frame(DisplayMap.DragFeet(cursor,grip,size),size);
+            var actual=DisplayMap.Grab(dragged,cursor);
+            Check(Math.Abs(actual.X-grip.X)<.01 && Math.Abs(actual.Y-grip.Y)<.01 && dragged.Left<1920,"drag keeps the grabbed point attached across DPI and may straddle a seam");
+            var settled=DisplayMap.Dock(right,size,DisplayMap.DragFeet(cursor,grip,size));
+            Check(In(right.Work,DisplayMap.Frame(settled,size)),"drop settles fully onto the pointer's display");
+            var remaining=new DisplayMap(new List<Display>{center});
+            Check(remaining.AtFeet(settled)==center && In(center.Work,DisplayMap.Frame(DisplayMap.Dock(center,oldSize,settled),oldSize)),"unplugged screen position falls back to a surviving work area");
+            var old=Store.Json.Deserialize<Prefs>("{\"X\":-300,\"Y\":400,\"Size\":3}");
+            Check(PetSizing.Read(old)==170 && old.CrossDisplays && PetSizing.SavedFeet(old,1.25)==new Point((-300+153)*1.25,(400+306*PetSizing.Aspect)*1.25),"v1.0 size and legacy logical desktop position migrate");
+        }
+        static object CallPet(Pet pet,string method,params object[] args){return typeof(Pet).GetMethod(method,BindingFlags.Instance|BindingFlags.NonPublic).Invoke(pet,args);}
+        static object PetField(Pet pet,string name){return typeof(Pet).GetField(name,BindingFlags.Instance|BindingFlags.NonPublic).GetValue(pet);}
+        static void UiWait(int ms){
+            var frame=new DispatcherFrame();var end=new DispatcherTimer(DispatcherPriority.ApplicationIdle){Interval=TimeSpan.FromMilliseconds(ms)};
+            end.Tick+=(s,e)=>{end.Stop();frame.Continue=false;};end.Start();Dispatcher.PushFrame(frame);
+        }
+        static void NativeDesktopTests(Pet pet,Panel panel){
+            pet.Options=new Prefs{CheckStartup=false,Roam=false,Nap=false};pet.Panel=panel;
+            pet.Show();UiWait(160);var hwnd=new WindowInteropHelper(pet).Handle;var screens=Desktop.Snapshot();
+            foreach(var display in screens.All)Console.WriteLine("DISPLAY: "+display.Id+" / "+display.Bounds+" / work "+display.Work+" / "+display.Dpi+" DPI");
+            RectangleChecks(pet,hwnd,screens.Primary);
+            var testDisplay=screens.All.Last();
+            pet.MoveToDisplay(testDisplay.Id);UiWait(150);var before=Desktop.WindowRect(hwnd);
+            panel.Select(3);
+            var slider=(Slider)typeof(Panel).GetField("petScale",BindingFlags.Instance|BindingFlags.NonPublic).GetValue(panel);
+            slider.Value=177;UiWait(470);
+            var after=Desktop.WindowRect(hwnd);var saved=Store.Load<Prefs>("desktop.json",false);
+            Check(before.Bottom==after.Bottom && after.Width==testDisplay.Fit(177).Width && In(testDisplay.Work,after) && saved.SizePercent==177,"live slider resizes on the selected display, anchors the bottom and saves");
+            pet.ScaleTo(100);Check(slider.Value==100,"preset size change updates the existing slider");
+            var crossToggle=(CheckBox)typeof(Panel).GetField("crossDisplays",BindingFlags.Instance|BindingFlags.NonPublic).GetValue(panel);
+            crossToggle.IsChecked=false;Check(!pet.Options.CrossDisplays,"settings can disable just the cross-screen walk");pet.SetCrossDisplays(true);
+            Check(crossToggle.IsChecked==true,"menu-style cross-screen toggle updates the settings panel");
+            panel.Open(3,testDisplay,new Point(after.Left,after.Top));UiWait(150);
+            var panelHwnd=new WindowInteropHelper(panel).Handle;
+            Check(In(testDisplay.Work,Desktop.WindowRect(panelHwnd)) && Desktop.Dpi(panelHwnd)==testDisplay.Dpi,"settings panel opens within the pet's display at the correct DPI");
+            panel.Hide();
+            foreach(var display in screens.All)RectangleChecks(pet,hwnd,display);
+            if(screens.All.Length<2){Console.WriteLine("SKIP: host has only one real monitor");return;}
+            var source=screens.Primary;var target=screens.All[1];
+            var plan=screens.All.Skip(1).Select(x=>DisplayMap.Plan(source,x,100,DisplayMap.Home(source,source.Fit(100)))).FirstOrDefault(x=>x!=null);
+            if(plan!=null)target=plan.Target;
+            pet.MoveToDisplay(source.Id);UiWait(100);before=Desktop.WindowRect(hwnd);
+            Point grabbed=new Point(before.Left+before.Width*.5,before.Top+before.Height*.5);
+            Point pointer=new Point(target.Work.Left+target.Work.Width*.4,target.Work.Top+target.Work.Height*.45);
+            CallPet(pet,"BeginGrab",grabbed);
+            if(plan!=null){
+                Rect box=source.Bounds,neighbor=target.Bounds;Point edge;
+                if(box.Right==neighbor.Left)edge=new Point(neighbor.Left+2,plan.Exit.Y-plan.TravelSize.Height/2);
+                else if(box.Left==neighbor.Right)edge=new Point(neighbor.Right-2,plan.Exit.Y-plan.TravelSize.Height/2);
+                else if(box.Bottom==neighbor.Top)edge=new Point(plan.Exit.X,neighbor.Top+2);
+                else edge=new Point(plan.Exit.X,neighbor.Bottom-2);
+                CallPet(pet,"Drag",edge);UiWait(100);Rect seam=Desktop.WindowRect(hwnd);
+                Check(seam.Contains(edge) && seam.IntersectsWith(box) && seam.IntersectsWith(neighbor),"live drag straddles the seam instead of clamping to the departing display");
+            }
+            CallPet(pet,"Drag",pointer);UiWait(150);after=Desktop.WindowRect(hwnd);
+            Check(after.Contains(pointer) && after.Width==target.Fit(100).Width,"live HWND drag moves to the other display at its DPI");
+            CallPet(pet,"DropGrab",pointer);UiWait(160);
+            Check(In(target.Work,Desktop.WindowRect(hwnd)),"live HWND remains on the destination after mouse release");
+            if(plan==null || screens.All.Length!=2){Console.WriteLine("SKIP: animated real-monitor test requires two displays with a walkable seam");return;}
+            CallPet(pet,"OnDisplay",source,plan.Entry);UiWait(150);
+            typeof(Pet).GetField("localWalks",BindingFlags.Instance|BindingFlags.NonPublic).SetValue(pet,2);
+            typeof(Pet).GetField("until",BindingFlags.Instance|BindingFlags.NonPublic).SetValue(pet,0.0);
+            pet.Options.Roam=true;UiWait(140);pet.Options.Roam=false;
+            Check(PetField(pet,"crossing")!=null,"automatic walk chooses a real shared seam");
+            var time=System.Diagnostics.Stopwatch.StartNew();bool sawSeam=false;
+            while(PetField(pet,"crossing")!=null && time.ElapsedMilliseconds<14000){
+                UiWait(35);Rect r=Desktop.WindowRect(hwnd);
+                sawSeam|=r.IntersectsWith(source.Bounds)&&r.IntersectsWith(target.Bounds)&&!In(source.Bounds,r)&&!In(target.Bounds,r);
+            }
+            UiWait(100);after=Desktop.WindowRect(hwnd);
+            Check(sawSeam && PetField(pet,"crossing")==null && In(target.Work,after) && after.Width==target.Fit(100).Width,"live timer walked across the seam and settled at the destination DPI");
+        }
+        static void RectangleChecks(Pet pet,IntPtr hwnd,Display display){
+            pet.MoveToDisplay(display.Id);UiWait(150);var actual=Desktop.WindowRect(hwnd);var size=display.Fit(pet.ScalePercent);
+            Check(actual==DisplayMap.Frame(DisplayMap.Home(display,size),size) && Desktop.Dpi(hwnd)==display.Dpi && Math.Abs(pet.ActualWidth*VisualTreeHelper.GetDpi(pet).DpiScaleX-actual.Width)<2,
+                "native frame and WPF rendering agree on "+display.Id+" at "+display.Dpi+" DPI");
+        }
         static void PanelTests(bool preview){
             var app=new Application{ShutdownMode=ShutdownMode.OnExplicitShutdown};
             var pet=new Pet();var panel=new Panel(pet);
@@ -149,12 +265,12 @@ namespace Bailu {
                 }
             }
             Check(pass,"all four WPF pages can build and lay out");
-            panel.Stop();
+            if(Environment.GetEnvironmentVariable("BAILU_DISPLAY_SMOKE")=="1"){try{NativeDesktopTests(pet,panel);}finally{pet.Shutdown();UiWait(60);}}else panel.Stop();
         }
         [STAThread] public static int Main(string[] args){
             Console.OutputEncoding=Encoding.UTF8;
             try{
-                OAuthTest();StorageTest();ParserTests();GatewayTest().GetAwaiter().GetResult();
+                DesktopTests();OAuthTest();StorageTest();ParserTests();GatewayTest().GetAwaiter().GetResult();
                 UpdateTests(args[0],args.Length>2?args[2]:null);
                 PoseTests(args.Length>1?args[1]:null);
                 PanelTests(args.Length>1);
