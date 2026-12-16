@@ -6,6 +6,8 @@ using System.Text;
 using System.Net;
 using System.Net.Http;
 using System.Net.Http.Headers;
+using System.Net.Sockets;
+using System.Security.Authentication;
 using System.Threading;
 using System.Threading.Tasks;
 using System.Security.Cryptography;
@@ -40,21 +42,69 @@ namespace Bailu {
             if(new Uri(s).AbsolutePath=="/") s+="/v1";
             return s;
         }
+        const string ProxyAuth="代理需要身份验证 (407)，请检查 Windows 代理设置。";
+        // Never show exception messages, request paths, proxy addresses or response bodies.
+        static string TransportError(Exception error){
+            WebExceptionStatus? status=null;
+            for(var inner=error;inner!=null;inner=inner.InnerException){
+                var web=inner as WebException;
+                if(web!=null){
+                    var response=web.Response as HttpWebResponse;
+                    if(response!=null && (int)response.StatusCode==407)return ProxyAuth;
+                    status=web.Status;
+                    switch(web.Status){
+                        case WebExceptionStatus.NameResolutionFailure:return "域名解析失败 (DNS)，请检查服务地址和网络。";
+                        case WebExceptionStatus.ProxyNameResolutionFailure:return "代理地址解析失败，请检查 Windows 代理设置。";
+                        case WebExceptionStatus.TrustFailure:return "证书验证失败，请核对系统时间与服务地址。";
+                        case WebExceptionStatus.SecureChannelFailure:return "无法建立安全连接 (TLS)，请检查系统更新和代理设置。";
+                        case WebExceptionStatus.Timeout:return "连接超时，请稍后再试。";
+                    }
+                }
+                if(inner is AuthenticationException)return "TLS 握手失败，请检查服务器证书和系统时间。";
+                var socket=inner as SocketException;
+                if(socket!=null)switch(socket.SocketErrorCode){
+                    case SocketError.HostNotFound:case SocketError.TryAgain:return "域名解析失败 (DNS)，请检查服务地址和网络。";
+                    case SocketError.ConnectionRefused:return "连接被拒绝，请检查服务是否启动、端口和代理设置。";
+                    case SocketError.TimedOut:return "连接超时，请稍后再试。";
+                    case SocketError.NetworkUnreachable:case SocketError.HostUnreachable:return "无法到达服务器，请检查网络和代理设置。";
+                    case SocketError.ConnectionReset:return "连接被重置，请检查服务和代理后重试。";
+                }
+            }
+            if(status==WebExceptionStatus.ConnectFailure)return "连接失败，请检查网络、服务端口和代理设置。";
+            if(status.HasValue)return "网络请求中断 ("+status+")，请检查网络和代理后重试。";
+            return error is HttpRequestException || error is SocketException ? "网络请求失败，请检查网络和代理后重试。":null;
+        }
         internal static string Error(Exception e){
             if(e is Notice) return e.Message;
             if(e is OperationCanceledException) return "请求已取消或超时。请检查网络，再试一次。";
-            if(e is HttpRequestException || e is WebException) return "无法连接服务。请检查网络、证书和服务地址。";
+            string reason=TransportError(e);if(reason!=null)return reason;
             if(e is CryptographicException || e is UnauthorizedAccessException) return "Windows 无法验证或保存此用户的凭据，请重新连接。";
             if(e is IOException) return "读写失败，请检查文件权限或网络连接。";
             return "无法解析服务返回的内容。请检查模型、网关地址与接口类型。";
+        }
+        internal static string ReleaseError(int status){
+            if(status==404)return "GitHub 未找到公开正式版 (404)，请检查仓库地址与发布状态。";
+            if(status==403 || status==429)return "GitHub 限制了本次访问 ("+status+")，请稍后再试。";
+            return "GitHub 更新请求失败 ("+status+")，请稍后再试。";
+        }
+        static async Task<HttpResponseMessage> Send(HttpRequestMessage req,CancellationToken cancel){
+            try{return await Client.SendAsync(req,HttpCompletionOption.ResponseHeadersRead,cancel).ConfigureAwait(false);}
+            catch(HttpRequestException ex){
+                cancel.ThrowIfCancellationRequested();
+                string host=req.RequestUri.Host;
+                string service=host=="api.github.com" || host=="api.openai.com" || host=="auth.openai.com" ? host:"自定义网关";
+                throw new Notice(service+"："+Error(ex));
+            }
         }
         internal static async Task<string> Http(string url,HttpContent body,string key,CancellationToken cancel,bool plan=false,Action<string> emit=null){
             using(var req=new HttpRequestMessage(body==null?HttpMethod.Get:HttpMethod.Post,url)) {
                 req.Headers.UserAgent.ParseAdd("BailuPet/"+Store.Release);
                 if(!String.IsNullOrWhiteSpace(key)) req.Headers.Authorization=new AuthenticationHeaderValue("Bearer",key);
                 req.Content=body;
-                using(var reply=await Client.SendAsync(req,HttpCompletionOption.ResponseHeadersRead,cancel).ConfigureAwait(false)) {
+                using(var reply=await Send(req,cancel).ConfigureAwait(false)) {
                     int status=(int)reply.StatusCode;
+                    if(status==407)throw new Notice(ProxyAuth);
+                    if(!reply.IsSuccessStatusCode && req.RequestUri.Host=="api.github.com")throw new Notice(ReleaseError(status));
                     if(status>=300 && status<400)throw new Notice("接口要求重定向。为保护账号，请直接填写最终地址。");
                     if(status==401) throw new Notice(plan?"ChatGPT 授权无效或已过期，请重新登录。":"认证失败 (401)，请检查该服务的密钥。");
                     if(status==402) throw new Notice("API 余额不足 (402)，请检查当前开放平台账户的余额。");

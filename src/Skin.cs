@@ -11,7 +11,7 @@ using System.Windows.Media;
 using System.Windows.Media.Imaging;
 
 namespace Bailu {
-    internal enum Mood { Calm, Happy, Shy, Wow, Grumpy, Tears, Sleep }
+    internal enum Mood { Calm, Happy, Shy, Wow, Grumpy, Tears, Sleep, Wink, Squint, Yawn }
     internal static class Skin {
         internal const string Revision="6101706b979b509b9df4d1bdaaade6ae0538cdb6";
         internal const string ArtUrl="https://raw.githubusercontent.com/3108944309zpc-ctrl/baifanyu-xiaolongnv/"+Revision+"/app/src/main/assets/characters/gpt_dragon_girl/";
@@ -80,7 +80,7 @@ namespace Bailu {
         internal static BitmapSource Get(Mood mood,int want=384){
             if(!Present)return null;
             int w=!Hd?384:want<=768?768:want<=1152?1152:want<=1536?1536:2304;
-            int i=(int)mood,key=w*32+(Muted?16:0)+i;
+            int i=(int)Expressions.SpriteMood(mood),key=w*32+(Muted?16:0)+i;
             BitmapSource hit;if(images.TryGetValue(key,out hit))return hit;
             using(var stream=Embedded?Resource(i,Hd):new MemoryStream(imported[i])){
                 var pic=new BitmapImage();pic.BeginInit();pic.CacheOption=BitmapCacheOption.OnLoad;pic.DecodePixelWidth=w;

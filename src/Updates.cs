@@ -89,9 +89,7 @@ namespace Bailu {
         internal static async Task<Package> Check(string repo,CancellationToken ct){
             repo=Repo(repo); await Gate.WaitAsync(ct);
             try{
-                string json;
-                try{json=await Net.Http("https://api.github.com/repos/"+repo+"/releases/latest",null,null,ct);}
-                catch(Notice){throw new Notice("无法读取公开正式版，请确认仓库已发布 Release，或稍后再试。");}
+                string json=await Net.Http("https://api.github.com/repos/"+repo+"/releases/latest",null,null,ct);
                 return await Task.Run(()=>ReadRelease(json,repo,ct),ct);
             }finally{Gate.Release();}
         }

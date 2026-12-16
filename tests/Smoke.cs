@@ -17,6 +17,7 @@ using System.Windows.Media.Imaging;
 using System.Windows.Controls;
 using System.Windows.Interop;
 using System.Windows.Threading;
+using Forms=System.Windows.Forms;
 
 namespace Bailu {
     internal static class Smoke {
@@ -120,6 +121,34 @@ namespace Bailu {
                 stream.Write(reply,0,reply.Length);stream.Write(raw,0,raw.Length);if(!valid)throw new Exception("Mock gateway saw wrong request, JSON or credential");
             }
         });}
+        static async Task NetworkTests(){
+            Entry.ConfigureNetworking();
+            Check(String.IsNullOrEmpty(AppDomain.CurrentDomain.SetupInformation.TargetFrameworkName) &&
+                ServicePointManager.SecurityProtocol==SecurityProtocolType.SystemDefault && ServicePointManager.ServerCertificateValidationCallback==null,
+                "unversioned host uses Windows TLS negotiation and certificate validation");
+            // v1.3.0 opened the socket but failed before sending a TLS handshake. This local
+            // listener never provides a certificate; no account, DNS, or public service needed.
+            var listener=new TcpListener(IPAddress.Loopback,0);listener.Start();
+            using(var timeout=new CancellationTokenSource(8000))try{
+                var accept=listener.AcceptTcpClientAsync();
+                var request=Net.Http("https://127.0.0.1:"+((IPEndPoint)listener.LocalEndpoint).Port+"/test",null,null,timeout.Token);
+                await Task.WhenAny(accept,request);
+                Check(accept.IsCompleted,"HTTPS transport connects to local fixture");
+                using(var client=await accept){
+                    client.ReceiveTimeout=4000;
+                    Check(client.GetStream().ReadByte()==22,"HTTPS starts a TLS handshake from the real HTTP client");
+                    listener.Stop();
+                }
+                Reject(()=>request.GetAwaiter().GetResult(),"closed TLS handshake cannot return a successful response");
+            }finally{listener.Stop();}
+            const string secret="must-not-appear";
+            Func<WebExceptionStatus,string> reason=s=>Net.Error(new HttpRequestException(secret,new WebException(secret,s)));
+            Check(reason(WebExceptionStatus.NameResolutionFailure).Contains("DNS") && reason(WebExceptionStatus.ProxyNameResolutionFailure).Contains("代理") &&
+                reason(WebExceptionStatus.SecureChannelFailure).Contains("TLS") && reason(WebExceptionStatus.TrustFailure).Contains("证书") &&
+                reason(WebExceptionStatus.Timeout).Contains("超时") && !reason(WebExceptionStatus.ReceiveFailure).Contains(secret),"DNS, proxy, TLS, certificate and timeout diagnostics exclude exception details");
+            Check(Net.Error(new HttpRequestException(secret,new WebException(secret,new SocketException((int)SocketError.ConnectionRefused),WebExceptionStatus.ConnectFailure,null))).Contains("拒绝"),"nested socket refusal is distinguishable from TLS");
+            Check(Net.ReleaseError(403).Contains("GitHub") && Net.ReleaseError(429).Contains("429") && Net.ReleaseError(404).Contains("仓库"),"GitHub response errors are not model or API key errors");
+        }
         static async Task GatewayTest(){
             var server=new TcpListener(IPAddress.Loopback,0);server.Start();
             using(var timeout=new CancellationTokenSource(12000))try{
@@ -133,13 +162,16 @@ namespace Bailu {
                 text=await Net.Reply(b,2,messages,null,timeout.Token);await stub;Check(text=="连通","real request to mock Responses gateway");
                 stub=Stub(server,"GET /v1/models ",b.Gateway.Key,"{}",null,307);bool stopped=false;try{await Net.Models(b,2,timeout.Token);}catch(Notice ex){stopped=ex.Message.Contains("重定向");}await stub;
                 Check(stopped,"HTTP redirect is not followed with credentials");
+                stub=Stub(server,"GET /v1/models ",b.Gateway.Key,"{}",null,401);bool denied=false;
+                try{await Net.Models(b,2,timeout.Token);}catch(Notice ex){denied=ex.Message.Contains("401") && !ex.Message.Contains(b.Gateway.Key);}await stub;
+                Check(denied,"model authentication failures are distinct from transport errors");
             }finally{server.Stop();}
         }
-        static BitmapSource Pose(int edge,double fold,bool walking,bool nap,double t,bool lean=false,int scale=1){
+        static BitmapSource Pose(int edge,double fold,bool walking,bool nap,double t,bool lean=false,int scale=1,int dir=1,Mood mood=Mood.Calm,Gesture gesture=Gesture.None,double progress=.43){
             var visual=new DrawingVisual();RenderOptions.SetBitmapScalingMode(visual,BitmapScalingMode.HighQuality);
             using(var c=visual.RenderOpen()){
                 c.PushTransform(new ScaleTransform(scale,scale));
-                PetCanvas.DrawPose(c,nap?Mood.Sleep:Mood.Calm,t,walking,1,nap,false,false,edge,fold,lean,t,scale*320);
+                PetCanvas.DrawPose(c,nap?Mood.Sleep:mood,t,walking,dir,nap,false,false,edge,fold,lean,t,scale*320,gesture,progress);
                 c.Pop();
             }
             var b=new RenderTargetBitmap(256*scale,280*scale,96,96,PixelFormats.Pbgra32);b.Render(visual);return b;
@@ -150,6 +182,32 @@ namespace Bailu {
             for(int y=b.PixelHeight-1;y>=0;y--)for(int x=(right?at:from)*3;x<(right?to:at)*3;x++)if(p[(y*w+x)*4+3]>160)return y;
             return -1;
         }
+        static byte[] PoseBytes(BitmapSource image){int stride=image.PixelWidth*4;var data=new byte[stride*image.PixelHeight];image.CopyPixels(data,stride,0);return data;}
+        static double UpperCenter(BitmapSource bitmap){
+            var px=PoseBytes(bitmap);int w=bitmap.PixelWidth,h=bitmap.PixelHeight;long weight=0,total=0;
+            for(int y=0;y<(int)(h*.41);y++)for(int x=0;x<w;x++){int a=px[(y*w+x)*4+3];total+=a;weight+=a*x;}
+            return weight/(double)total;
+        }
+        static void CharacterMotion(string look){
+            var neutral=Pose(0,0,false,false,.6,false,2);
+            var key=PoseBytes(neutral);var used=new List<byte[]>{key};
+            foreach(var mood in new[]{Mood.Wink,Mood.Squint,Mood.Yawn}){
+                var picture=Pose(0,0,false,false,.6,false,2,1,mood);var bytes=PoseBytes(picture);
+                Check(!used.Any(p=>p.SequenceEqual(bytes)),"visibly distinct "+mood+" expression: "+look);used.Add(bytes);
+                if(Preview)SavePose(look+"-"+mood,picture);
+            }
+            foreach(var motion in new[]{Gesture.Nod,Gesture.Shake,Gesture.Look,Gesture.Stretch,Gesture.Hop}){
+                var picture=Pose(0,0,false,false,.6,false,2,1,Mood.Calm,motion);var bytes=PoseBytes(picture);
+                Check(!used.Any(p=>p.SequenceEqual(bytes)),"visibly distinct "+motion+" gesture: "+look);used.Add(bytes);
+                if(Preview)SavePose(look+"-"+motion,picture);
+            }
+            if(look!=Looks.CustomId){
+                var right=Pose(0,0,true,false,Math.PI*.5,false,2,1);var left=Pose(0,0,true,false,Math.PI*.5,false,2,-1);
+                Check(UpperCenter(right)>UpperCenter(left)+5,"upper body leads in both walking directions: "+look);
+                if(Preview){SavePose(look+"-heading-right",right);SavePose(look+"-heading-left",left);SavePose(look+"-neutral",neutral);}
+            }
+        }
+        static void SavePose(string key,BitmapSource bitmap){var folder=Path.Combine(Store.Root,"poses");Directory.CreateDirectory(folder);Dragon.Save(Path.Combine(folder,key+".png"),bitmap);}
         static void PoseTests(string skin){
             if(skin!=null){
                 Skin.InspectHost(skin);Whale.InspectHost(skin);Check(Skin.Load() && Skin.Embedded,"verified original artwork in the actual EXE");
@@ -159,7 +217,8 @@ namespace Bailu {
                 int width=Skin.Get(Mood.Calm).PixelWidth;var a=new byte[width*width*5];var f=new byte[a.Length];Skin.Muted=true;Skin.Get(Mood.Calm).CopyPixels(a,width*4,0);Skin.Muted=false;Skin.Get(Mood.Calm).CopyPixels(f,width*4,0);
                 Check(!a.SequenceEqual(f)&&Enumerable.Range(0,a.Length/4).All(i=>a[i*4+3]==f[i*4+3]),"display colors can be softened without changing PNG opacity");Skin.Muted=true;
                 var left=Pose(0,0,true,false,Math.PI/2,false,3);var right=Pose(0,0,true,false,3*Math.PI/2,false,3);
-                Check(Sole(left,false)>Sole(left,true)+15 && Sole(right,true)>Sole(right,false)+15,"left and right shoes lift alternately, with no static feet behind them");
+                int farA=Sole(left,false,117,123,141),nearA=Sole(left,true,117,134,141),farB=Sole(right,false,117,123,141),nearB=Sole(right,true,117,134,141);
+                Check(nearA>farA+17 && farB>nearB+17,"dragon shoes alternately leave the ground, without static feet behind them ("+farA+","+nearA+" / "+farB+","+nearB+")");
                 var leaning=Pose(0,0,false,false,0,true,3);
                 Check(Sole(leaning,false)>=837 && Sole(leaning,true)>=837,"both hands touch the ledge");
             }else{
@@ -167,6 +226,7 @@ namespace Bailu {
                 Check(!host.GetManifestResourceNames().Any(x=>x.StartsWith("Bailu.")),"public host includes no artwork");
             }
             var frame=Pose(0,0,false,false,.2);var walking=Pose(0,0,true,false,.73);
+            CharacterMotion(Skin.Present?Looks.DragonId:Looks.CloudId);
             var a1=new byte[256*280*4];var a2=new byte[a1.Length];frame.CopyPixels(a1,256*4,0);walking.CopyPixels(a2,256*4,0);
             Check(!a1.SequenceEqual(a2),"walking motion changes the transparent pose");
             Check(Pixels(Pose(0,0,false,true,.5))>2500,"sleeping pose and cloud render");
@@ -209,9 +269,10 @@ namespace Bailu {
                     Check(Whale.HasHD(costume) && faces.Count==7 && Whale.Get(costume,Mood.Calm,400).PixelWidth==768,"seven distinct HD expressions and DPI decode tiers: "+costume);
                     var left=Pose(0,0,true,false,Math.PI/2,false,3);
                     var right=Pose(0,0,true,false,3*Math.PI/2,false,3);
-                    int from=maid?82:98,at=maid?114:128,to=maid?146:159;
-                    int a=Sole(left,false,from,at,to),b=Sole(left,true,from,at,to),d=Sole(right,false,from,at,to),e=Sole(right,true,from,at,to);
+                    int from=maid?102:114,leftEdge=maid?113:124,rightEdge=maid?121:134,to=maid?137:146;
+                    int a=Sole(left,false,from,leftEdge,to),b=Sole(left,true,from,rightEdge,to),d=Sole(right,false,from,leftEdge,to),e=Sole(right,true,from,rightEdge,to);
                     Check(b>a+11 && d>e+11,"whale shoes alternately leave the ground: "+costume+" ("+a+","+b+" / "+d+","+e+")");
+                    CharacterMotion(costume);
                     var lean=Pose(0,0,false,false,0,true,3);
                     Check(Sole(lean,false,102,128,154)>=837 && Sole(lean,true,102,128,154)>=837,"whale supports both hands at the ledge: "+costume);
                     Check(Pixels(Pose(0,1,false,false,0))<Pixels(Pose(0,0,false,false,0))*.55,"whale supports edge hiding: "+costume);
@@ -237,16 +298,20 @@ namespace Bailu {
             FixtureImage(tall,134,314);FixtureImage(wide,180,78,true);
             foreach(string file in new[]{zip,bad})if(File.Exists(file))File.Delete(file);
             var single=CustomSkin.Import(wide,CancellationToken.None);
-            Check(single.Picture(Mood.Grumpy,false,false,0).PixelWidth==180 && single.StepCount==0,"JPG imports with fallback pose and preserved aspect ratio");
+            Check(single.Picture(Mood.Grumpy,false,false,0).PixelWidth==180 && single.Picture(Mood.Yawn,false,false,0).PixelWidth==180 && single.StepCount==0,"JPG imports with fallback poses and preserved aspect ratio");
             using(var a=ZipFile.Open(zip,ZipArchiveMode.Create)){
-                a.CreateEntryFromFile(tall,"sub/stand.png");a.CreateEntryFromFile(wide,"rest.jpg");a.CreateEntryFromFile(wide,"walk_10.jpg");a.CreateEntryFromFile(tall,"walk_2.png");a.CreateEntryFromFile(wide,"sad.jpg");
+                a.CreateEntryFromFile(tall,"sub/stand.png");a.CreateEntryFromFile(wide,"rest.jpg");a.CreateEntryFromFile(wide,"walk_10.jpg");a.CreateEntryFromFile(tall,"walk_2.png");a.CreateEntryFromFile(wide,"sad.jpg");a.CreateEntryFromFile(wide,"wink.jpg");
             }
             var custom=CustomSkin.Import(zip,CancellationToken.None);
-            Check(custom.StepCount==2 && custom.Expressions==2 && custom.HasRest && custom.Picture(Mood.Calm,true,false,.01).PixelWidth==134 && custom.Picture(Mood.Calm,true,false,-.1).PixelWidth==180,"ZIP recognizes natural walk order, expression alias and native rest frame");
+            Check(custom.StepCount==2 && custom.Expressions==3 && custom.HasRest && custom.Picture(Mood.Calm,true,false,.01).PixelWidth==134 && custom.Picture(Mood.Calm,true,false,-.1).PixelWidth==180 && custom.Picture(Mood.Wink,false,false,0).PixelWidth==180,"ZIP uses its own sorted walk, rest and expression frames first");
             var old=Looks.Current; Looks.Custom=custom;
             try{
                 Looks.Current=Looks.CustomId;
                 Check(Pixels(Pose(0,0,false,true,2))>1500 && Pixels(Pose(0,0,false,false,0,true))>2000,"custom sleep and rest render without a dragon rig");
+                Looks.Custom=single;
+                Check(!PoseBytes(Pose(0,0,true,false,.85)).SequenceEqual(PoseBytes(Pose(0,0,true,false,1.7))) &&
+                    Pixels(Pose(-1,1,false,false,.6))<Pixels(Pose(0,0,false,false,.6)),"single image gets generic directional walking and edge hiding");
+                CharacterMotion(Looks.CustomId);
                 using(var a=ZipFile.Open(bad,ZipArchiveMode.Create))a.CreateEntryFromFile(tall,"../stand.png");
                 Reject(()=>CustomSkin.Import(bad,CancellationToken.None),"ZIP with traversal is rejected without touching active skin");
                 var restored=CustomSkin.Restore();Check(restored!=null && restored.StepCount==2 && restored.Picture(Mood.Tears,false,false,0).PixelWidth==180,"custom skin can be restored from local DPAPI cache");
@@ -317,6 +382,12 @@ namespace Bailu {
                 }
             }
             Check(local,"18,000 local short strolls stay on-screen");
+            double f=.14*Gait.Cycle,w=205,distance=13,advance=Gait.Advance(f,distance,w);
+            var previous=Gait.Foot(f,false);var plant=Gait.Foot(advance,false);var swing=Gait.Foot(advance,true);
+            Check(Math.Abs((plant.X-previous.X)*w/256+distance)<.0001 && plant.Lift==0 && swing.Lift>.3,
+                "planted foot stays at the same world X while the other leg swings forward");
+            int[] naps=Enumerable.Range(0,2000).Select(i=>Rhythm.NapLength(r)).ToArray();
+            Check(naps.Min()==95 && naps.Max()==155,"automatic naps last 95–155 seconds");
             var original=new Point(400,580);Size oldSize=center.Fit(100),newSize=center.Fit(177);
             Check(center.Fit(50).Width==90 && center.Fit(200).Width==360 && right.Fit(100).Width==270 && tiny.Fit(200).Height<=110,"scale endpoints, monitor DPI and fit on tiny work areas");
             Check(DisplayMap.Dock(center,newSize,original)==original && DisplayMap.Frame(original,oldSize).Bottom==DisplayMap.Frame(original,newSize).Bottom,"resize keeps feet anchored on the current screen");
@@ -333,6 +404,57 @@ namespace Bailu {
         }
         static object CallPet(Pet pet,string method,params object[] args){return typeof(Pet).GetMethod(method,BindingFlags.Instance|BindingFlags.NonPublic).Invoke(pet,args);}
         static object PetField(Pet pet,string name){return typeof(Pet).GetField(name,BindingFlags.Instance|BindingFlags.NonPublic).GetValue(pet);}
+        static void PetField(Pet pet,string name,object value){typeof(Pet).GetField(name,BindingFlags.Instance|BindingFlags.NonPublic).SetValue(pet,value);}
+        static double PetTime(Pet pet){return ((System.Diagnostics.Stopwatch)PetField(pet,"watch")).Elapsed.TotalSeconds;}
+        static void PetBehaviorTests(Pet pet){
+            var display=new Display("fixture",new Rect(-1600,0,1600,920),new Rect(-1600,0,1600,880),true,144);
+            PetField(pet,"displays",new DisplayMap(new List<Display>{display}));
+            Point home=new Point(-520,800);CallPet(pet,"OnDisplay",display,home);
+            CallPet(pet,"Sleep",false);
+            var end=(double)PetField(pet,"until")-PetTime(pet);
+            Check((Act)PetField(pet,"mode")==Act.Nap && end>=Rhythm.MinNap-.1 && end<=Rhythm.MaxNap,"long nap uses its own clock, not the idle timer");
+            PetField(pet,"until",0d);CallPet(pet,"Tick",pet,EventArgs.Empty);
+            var art=(PetCanvas)PetField(pet,"art");
+            Check((Act)PetField(pet,"mode")==Act.Wake && art.Mood==Mood.Yawn && !art.Walk,"natural wake starts with a stationary yawn/stretch");
+            PetField(pet,"until",0d);CallPet(pet,"Tick",pet,EventArgs.Empty);
+            var at=(Point)PetField(pet,"goal");var size=display.Fit(pet.ScalePercent);
+            Check((Act)PetField(pet,"mode")==Act.Walk && art.Direction==Math.Sign(at.X-home.X) && (Perch)PetField(pet,"perch")==Perch.None &&
+                at.Y==home.Y && (at-home).Length<=Rhythm.Reach(display,size)*.51+.01 && In(display.Work,DisplayMap.Frame(at,size)),"wake walks a short distance on the same screen, facing the destination");
+            CallPet(pet,"WalkStep",PetTime(pet),12d);
+            end=(double)PetField(pet,"until");
+            Check((Act)PetField(pet,"mode")==Act.Idle && end-PetTime(pet)>239,"after the wake walk the configured idle interval starts again");
+            CallPet(pet,"Fidget");Check((double)PetField(pet,"until")==end && (Point)PetField(pet,"feet")==at,"an in-place fidget does not move the window or restart the idle countdown");
+            pet.Options.Roam=false;CallPet(pet,"Sleep",true);
+            Check(double.IsPositiveInfinity((double)PetField(pet,"until")),"manual nap waits until the user wakes the pet");
+            CallPet(pet,"BuildMenu");var menu=(Forms.ContextMenuStrip)PetField(pet,"menu");
+            menu.Items.OfType<Forms.ToolStripMenuItem>().Single(x=>x.Text=="叫醒她").PerformClick();
+            Check((Act)PetField(pet,"mode")==Act.Wake,"menu wake takes the same wake-up animation path");
+            CallPet(pet,"FinishWake");
+            Check((Act)PetField(pet,"mode")==Act.Idle && (Point)PetField(pet,"feet")==at,"waking with automatic roaming disabled stays put");
+            pet.Options.Roam=true;PetField(pet,"displays",null);
+        }
+        static void MenuTests(Pet pet){
+            var menu=(Forms.ContextMenuStrip)PetField(pet,"menu");var tray=(Forms.NotifyIcon)PetField(pet,"tray");
+            CallPet(pet,"BuildMenu");
+            var oldLook=Looks.Current;var header=(PetMenuPortrait)menu.Items[0];
+            Check(menu==tray.ContextMenuStrip && header.HasPicture && header.AccessibleName==Looks.Label(oldLook) && !header.CanSelect,
+                "shared tray and pet menu photocard follows the selected character and does not consume keyboard navigation");
+            var labels=menu.Items.OfType<Forms.ToolStripMenuItem>().ToDictionary(i=>i.Text);
+            Check(labels["换个表情"].DropDownItems.Count==10 && labels["做个动作"].DropDownItems.Count==5 && labels.ContainsKey("检查更新…"),
+                "both right-click entry points offer ten expressions, five gestures and the update shortcut");
+            var before=pet.Options;
+            pet.Options=new Prefs{Appearance=oldLook,SizePercent=155,ActivityInterval=420,DoubleClick=2,Roam=false,Nap=false,Always=false,DisplayId="fixture",X=-625,Y=688,
+                PhysicalPosition=true,CheckStartup=false,DeepSeekClient=@"C:\Example\DeepSeek.exe"};
+            var expected=Store.Json.Deserialize<Prefs>(Store.Json.Serialize(pet.Options));expected.Appearance=Looks.CustomId;
+            try{
+                var skin=CustomSkin.Import(Path.Combine(Store.Root,"test-art","figure.png"),CancellationToken.None);
+                pet.UseImported(skin);CallPet(pet,"BuildMenu");
+                var actual=Store.Load<Prefs>("desktop.json",false);
+                Check(Store.Json.Serialize(expected)==Store.Json.Serialize(actual) && Looks.Custom==skin,"import only changes appearance and inherits every saved behavior option and position");
+                Check(((PetMenuPortrait)menu.Items[0]).AccessibleName=="自定义形象" && ((PetMenuPortrait)menu.Items[0]).HasPicture && !header.HasPicture,
+                    "imported portrait replaces the old picture; old menu bitmaps are disposed");
+            }finally{CustomSkin.Reset();Looks.Custom=null;Looks.Current=oldLook;pet.Options=before;pet.Save();}
+        }
         static void UiWait(int ms){
             var frame=new DispatcherFrame();var end=new DispatcherTimer(DispatcherPriority.ApplicationIdle){Interval=TimeSpan.FromMilliseconds(ms)};
             end.Tick+=(s,e)=>{end.Stop();frame.Continue=false;};end.Start();Dispatcher.PushFrame(frame);
@@ -356,6 +478,14 @@ namespace Bailu {
             panel.Open(3,testDisplay,new Point(after.Left,after.Top));UiWait(150);
             var panelHwnd=new WindowInteropHelper(panel).Handle;
             Check(In(testDisplay.Work,Desktop.WindowRect(panelHwnd)) && Desktop.Dpi(panelHwnd)==testDisplay.Dpi,"settings panel opens within the pet's display at the correct DPI");
+            var gear=(Button)typeof(Panel).GetField("gear",BindingFlags.Instance|BindingFlags.NonPublic).GetValue(panel);
+            gear.Focus();gear.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));UiWait(120);
+            Check(gear.ContextMenu.IsOpen && gear.ContextMenu.IsVisible,"gear button opens the anchored WPF menu");
+            gear.ContextMenu.IsOpen=false;
+            var context=(Forms.ContextMenuStrip)PetField(pet,"menu");
+            CallPet(pet,"ShowPetMenu",new Point(testDisplay.Work.Left+30,testDisplay.Work.Top+50));UiWait(100);
+            Check(context.Visible && context.Items[0] is PetMenuPortrait && context.Height>100,"desktop right-click opens the shared themed menu via the native popup");
+            context.Close();
             panel.Select(0);UiWait(120);
             Point at;Size small;bool found=panel.ChatLedge(testDisplay,testDisplay.Fit(100),out at,out small);
             Check(found,"composer reports a physical top edge on its own display");
@@ -467,11 +597,12 @@ namespace Bailu {
         }
         static void PanelTests(bool preview){
             var app=new Application{ShutdownMode=ShutdownMode.OnExplicitShutdown};
-            Store.SaveBook(new Book());
+            Store.SaveBook(new Book());Store.SavePrefs(new Prefs());
             var pet=new Pet();pet.SetActivityInterval(Rhythm.DefaultPause);var panel=new Panel(pet);
+            PetBehaviorTests(pet);MenuTests(pet);
             var frame=(FrameworkElement)panel.Content;
             var size=new Size(610,650);bool pass=true;
-            for(int page=0;page<4;page++){
+            for(int page=Panel.ChatPage;page<=Panel.HelpPage;page++){
                 panel.Select(page);frame.Measure(size);frame.Arrange(new Rect(new Point(0,0),size));frame.UpdateLayout();
                 pass=pass && frame.ActualWidth==610 && frame.ActualHeight==650;
                 if(preview){
@@ -479,9 +610,21 @@ namespace Bailu {
                     Dragon.Save(Path.Combine(Store.Root,"poses","panel-"+page+".png"),visual);
                 }
             }
-            Check(pass,"all four WPF pages can build and lay out");
+            Check(pass,"all five WPF pages can build and lay out");
             panel.Select(3);var flags=BindingFlags.Instance|BindingFlags.NonPublic;
             Func<string,object> field=name=>typeof(Panel).GetField(name,flags).GetValue(panel);
+            var nav=(Button[])field("nav");var gear=(Button)field("gear");var gearMenu=(ContextMenu)field("gearMenu");
+            Check(nav.Select(x=>(string)x.Content).SequenceEqual(new[]{"聊天","账号与连接","外观与活动"}) && gear.Focusable && gear.ContextMenu==gearMenu && gearMenu.PlacementTarget==gear,
+                "right-hand gear is focusable and updates have been moved out of primary navigation");
+            var routes=gearMenu.Items.OfType<MenuItem>().ToArray();var host=(ContentControl)field("host");
+            Check(routes.Select(x=>(string)x.Header).SequenceEqual(new[]{"版本更新","使用教程与帮助"}),"gear contains the two advertised menu items");
+            routes[0].RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+            Check((int)field("page")==Panel.UpdatePage && host.Content is ScrollViewer && field("repository")!=null,"gear opens the existing update controls");
+            routes[1].RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+            var guide=((ScrollViewer)host.Content).Content as StackPanel;
+            Check((int)field("page")==Panel.HelpPage && guide!=null && guide.Children.OfType<Border>().Count()==5 && ((TextBlock)guide.Children[0]).Text=="使用教程与帮助",
+                "gear opens the local five-section help guide without browser or sign-in");
+            panel.Select(Panel.AppearancePage);
             var cards=(System.Windows.Controls.Primitives.UniformGrid)field("choices");
             var names=cards.Children.Cast<Button>().Select(b=>System.Windows.Automation.AutomationProperties.GetName(b)).ToList();
             Check(names.Count>=2 && names[0].StartsWith("小龙女 · 白露") && names[1].StartsWith("大肥鱼 · 女仆装") &&
@@ -521,7 +664,7 @@ namespace Bailu {
         [STAThread] public static int Main(string[] args){
             Console.OutputEncoding=Encoding.UTF8;
             try{
-                DesktopTests();OAuthTest();StorageTest();ClientTests();ParserTests();GatewayTest().GetAwaiter().GetResult();
+                NetworkTests().GetAwaiter().GetResult();DesktopTests();OAuthTest();StorageTest();ClientTests();ParserTests();GatewayTest().GetAwaiter().GetResult();
                 UpdateTests(args[0],args.Length>2?args[2]:null);
                 string skin=args.Length>1?args[1]:null;
                 PoseTests(skin);WhaleTests(skin!=null);CustomTests();DeepSeekTests().GetAwaiter().GetResult();

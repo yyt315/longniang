@@ -97,7 +97,7 @@ namespace Bailu {
         static readonly Dictionary<int,BitmapSource> Cache=new Dictionary<int,BitmapSource>();
         internal static BitmapSource Get(string id,Mood m,int pixels){
             var o=ById(id);if(!o.Ready)return null;
-            int i=(int)m,max=o.HD?o.HiWidth:o.Width,w=Math.Min(max,pixels<=768?768:pixels<=1152?1152:pixels<=1536?1536:max);
+            int i=(int)Expressions.SpriteMood(m),max=o.HD?o.HiWidth:o.Width,w=Math.Min(max,pixels<=768?768:pixels<=1152?1152:pixels<=1536?1536:max);
             int key=w*32+i+(o==Maid?0:8);BitmapSource hit;
             if(Cache.TryGetValue(key,out hit))return hit;
             using(var s=o.Embedded?Resource(o,i,o.HD):new MemoryStream(o.Temporary[i],false)){
@@ -127,11 +127,14 @@ namespace Bailu {
             }
         }
         static void Sprite(DrawingContext c,BitmapSource art,Outfit o){c.DrawImage(art,new Rect(0,0,o.Width,1200));}
-        static void Step(DrawingContext c,BitmapSource art,Outfit o,double phase,int side){
-            double s=Math.Sin(phase+side*Math.PI);double x=side==0?o.LeftLeg:o.RightLeg;
-            c.PushTransform(new TranslateTransform(s*12,-Math.Max(0,s)*37));
-            c.PushTransform(new RotateTransform(-s*5.2,x,o.LegY));
-            c.PushClip(side==0?o.Left:o.Right);Sprite(c,art,o);c.Pop();c.Pop();c.Pop();
+        const double StrideScale=.212;
+        static void Step(DrawingContext c,BitmapSource art,Outfit o,double phase,bool far){
+            var step=Gait.Foot(phase,far);
+            var x=far?o.LeftLeg:o.RightLeg;double center=(o.LeftLeg+o.RightLeg)*.5,height=1200-o.LegY;
+            double root=6+(center-x)*.22,heel=11+(center-x)*.62+step.X/StrideScale;
+            double sx=far?.77:.86,sy=1-(step.Lift*(far?64:75)+(far?12:0))/height,shear=(heel-root)/height;
+            c.PushTransform(new MatrixTransform(sx,0,shear,sy,x*(1-sx)+root-o.LegY*shear,o.LegY*(1-sy)));
+            c.PushClip(far?o.Left:o.Right);Sprite(c,art,o);c.Pop();c.Pop();
         }
         internal static void Draw(DrawingContext c,string id,Mood mood,double t,bool walk,int dir,bool nap,bool drag,bool greet,bool portrait,bool lean,double phase,int pixels){
             var o=ById(id);var art=Get(id,walk?Mood.Calm:nap?Mood.Sleep:mood,pixels);
@@ -139,15 +142,15 @@ namespace Bailu {
             if(portrait){
                 double fit=245.0/o.Width;c.PushClip(new RectangleGeometry(new Rect(0,0,256,256)));
                 c.PushTransform(new TranslateTransform(128-o.FaceX*fit,4));c.PushTransform(new ScaleTransform(fit,fit));
-                Sprite(c,art,o);c.Pop();c.Pop();c.Pop();return;
+                Sprite(c,art,o);Expressions.Draw(c,mood,id);c.Pop();c.Pop();c.Pop();return;
             }
             if(lean){
                 const double fit=.227;double y=280-(o==Maid?734:725)*fit;
                 c.PushTransform(new TranslateTransform(128-o.FaceX*fit,y));c.PushTransform(new ScaleTransform(fit,fit));
                 c.PushClip(o.Upper);c.PushTransform(new TranslateTransform(0,Math.Sin(t*1.54)*2.4));
-                Sprite(c,art,o);c.Pop();c.Pop();c.Pop();c.Pop();DrawHands(c);return;
+                Sprite(c,art,o);Expressions.Draw(c,mood,id);c.Pop();c.Pop();c.Pop();c.Pop();DrawHands(c);return;
             }
-            double k=nap?.158:.212,s=Math.Sin(phase),bob=Math.Sin(t*(nap?1.5:2.4));
+            double k=nap?.158:StrideScale,s=Math.Sin(phase),bob=Math.Sin(t*(nap?1.5:2.4));
             double xAt=walk?128+(o.FaceX-o.Width/2.0)*k:128;
             if(!drag && !nap)c.DrawEllipse(Shade,null,new Point(xAt,258),34,3.1);
             c.PushTransform(new ScaleTransform(dir<0?-1:1,1,128,145));
@@ -155,10 +158,10 @@ namespace Bailu {
             c.PushTransform(new TranslateTransform(128-o.Width*k/2,(nap?44:7)-(greet?Math.Max(0,Math.Sin(t*8.5))*7:0)+(walk?0:bob)));
             c.PushTransform(new ScaleTransform(k,k*(1+(walk?0:bob*.008))));
             if(walk){
-                Step(c,art,o,phase,0);Step(c,art,o,phase,1);
-                c.PushTransform(new TranslateTransform(s*3,-4-5*s*s));c.PushClip(o.Hem);
-                Sprite(c,art,o);c.Pop();c.Pop();
-            }else Sprite(c,art,o);
+                Step(c,art,o,phase,true);Step(c,art,o,phase,false);
+                c.PushTransform(Gait.Torso((o.LeftLeg+o.RightLeg)*.5,o.LegY,.76,.097,6+s*4,-4-8*s*s));c.PushClip(o.Hem);
+                Sprite(c,StrideFace.Turn(art,id),o);c.Pop();c.Pop();
+            }else {Sprite(c,art,o);if(!nap)Expressions.Draw(c,mood,id);}
             c.Pop();c.Pop();if(!walk)c.Pop();c.Pop();
             if(nap)Dragon.Sleeping(c,t);
         }

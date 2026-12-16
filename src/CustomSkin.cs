@@ -14,7 +14,7 @@ namespace Bailu {
     // User artwork is never run as code or extracted to a path supplied by an archive.
     internal sealed class CustomSkin {
         const int MiB=1024*1024, PerFile=12*MiB, MaxBytes=40*MiB;
-        static readonly string[] expressions={"stand","happy","shy","surprised","angry","sad_teary","sleepy_confused"};
+        static readonly string[] expressions={"stand","happy","shy","surprised","angry","sad_teary","sleepy_confused","wink","squint","yawn"};
         static readonly byte[] salt=Encoding.UTF8.GetBytes("BailuPet.appearance.v1");
         static string FileName {get{return Path.Combine(Store.Root,"appearance.bin");}}
         readonly Dictionary<string,BitmapSource> frames=new Dictionary<string,BitmapSource>();
@@ -22,11 +22,14 @@ namespace Bailu {
         internal int StepCount {get{return steps.Length;}}
         internal int Expressions {get{return expressions.Count(frames.ContainsKey);}}
         internal bool HasRest {get{return frames.ContainsKey("rest");}}
+        internal bool HasExpression(Mood mood){return frames.ContainsKey(expressions[(int)mood]);}
         internal BitmapSource Picture(Mood mood,bool walk,bool lean,double phase){
             if(lean && HasRest)return frames["rest"];
             if(walk && StepCount>0){double cycle=phase/(2*Math.PI);return steps[(int)((cycle-Math.Floor(cycle))*StepCount)%StepCount];}
             BitmapSource image;
-            return frames.TryGetValue(expressions[(int)mood],out image)?image:frames["stand"];
+            if(frames.TryGetValue(expressions[(int)mood],out image))return image;
+            var fallback=Bailu.Expressions.Fallback(mood);
+            return fallback!=mood && frames.TryGetValue(expressions[(int)fallback],out image)?image:frames["stand"];
         }
         static string Role(string path){
             var stem=Path.GetFileNameWithoutExtension(path).ToLowerInvariant();

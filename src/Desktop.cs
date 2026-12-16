@@ -45,6 +45,7 @@ namespace Bailu {
     // Idle decisions are independent of animation frame rate and the user's cursor.
     internal static class Rhythm {
         internal const int MinPause=30, DefaultPause=240, MaxPause=900;
+        internal const int MinNap=95,MaxNap=155;
         internal static int Limit(int seconds){return Math.Max(MinPause,Math.Min(MaxPause,seconds));}
         internal static int Read(Prefs p){return p.ActivityInterval==0?DefaultPause:Limit(p.ActivityInterval);}
         internal static string Label(int seconds){
@@ -52,11 +53,13 @@ namespace Bailu {
             int rem=seconds%60;return seconds/60+" 分钟"+(rem==0?"":" "+rem+" 秒");
         }
         internal static double Reach(Display d,Size size){return Math.Min(d.Work.Width*.14,Math.Min(size.Width*1.35,220*d.Scale));}
-        internal static Point Stroll(Display d,Size size,Point feet,Random r){
-            double step=Reach(d,size)*(.36+.62*r.NextDouble());
+        internal static int NapLength(Random r){return r.Next(MinNap,MaxNap+1);}
+        internal static Point Stroll(Display d,Size size,Point feet,Random r,bool justWoke=false){
+            double step=Reach(d,size)*(justWoke?.23+.28*r.NextDouble():.36+.62*r.NextDouble());
             double dx=r.Next(2)==0?step:-step;
             double lo=d.Work.Left+size.Width/2,hi=d.Work.Right-size.Width/2;
-            if(feet.X+dx<lo || feet.X+dx>hi)dx=-dx;
+            double room=dx>0?hi-feet.X:feet.X-lo,opposite=hi-lo-room;
+            if(room<step && opposite>room)dx=-dx;
             return DisplayMap.Dock(d,size,new Point(feet.X+dx,feet.Y));
         }
         internal static bool Nearby(Display d,Size size,Point feet,Point perch){

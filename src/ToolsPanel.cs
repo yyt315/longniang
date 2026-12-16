@@ -92,7 +92,7 @@ namespace Bailu {
             tone.Checked+=SkinTone;tone.Unchecked+=SkinTone;
             removeCustom=Op("移除导入",DeleteCustom);
             s.Children.Add(Row(Op("导入形象…",ImportCustom,true),Op("恢复默认",()=>SelectLook(Looks.Default)),removeCustom,StopButton()));
-            s.Children.Add(T("支持 PNG、JPG 单图或 ZIP 动作包。自定义形象仅保存在这台电脑。",12,Dim));
+            s.Children.Add(T("支持 PNG、JPG 单图或 ZIP 动作包。导入会沿用当前大小、活动与双击设置；没带动作帧时也可以走动、躲藏、趴靠和打盹。形象仅保存在这台电脑。",12,Dim));
             if(!Skin.Embedded){
                 s.Children.Add(T("小龙女和女仆装首次选用时从原项目获取，之后可离线使用。仅限个人非商业使用。",12,Dim,false,new Thickness(0,8,0,0)));
                 s.Children.Add(Row(Op("导入小龙女 ZIP…",ImportSkin),Op("临时载入饭盆头",()=>DownloadWhale(Looks.BasinId))));
@@ -130,10 +130,10 @@ namespace Bailu {
             tone.Visibility=Looks.Current==Looks.DragonId?Visibility.Visible:Visibility.Collapsed;
             removeCustom.Visibility=Looks.Custom!=null?Visibility.Visible:Visibility.Collapsed;
             var custom=Looks.Custom;
-            string hint=Looks.IsWhale(Looks.Current)?Looks.Label(Looks.Current)+" · "+Whale.SizeDescription(Looks.Current)+" · 七种表情、交替抬脚、趴靠":
+            string hint=Looks.IsWhale(Looks.Current)?Looks.Label(Looks.Current)+" · "+Whale.SizeDescription(Looks.Current)+" · 十种表情、交替抬脚、趴靠":
                 Looks.Current==Looks.CloudId?"云朵挂件 · 内置矢量外观":
                 Looks.Current==Looks.CustomId?"自定义 · "+custom.Expressions+" 张表情 · "+(custom.StepCount>0?custom.StepCount+" 帧行走":"轻跳步")+" · "+(custom.HasRest?"专属趴姿":"通用趴靠"):
-                Skin.Hd?"白露 · 2304 × 2880 · 七种表情 · 已优化透明边缘":"白露 · 原版七种表情";
+                Skin.Hd?"白露 · 2304 × 2880 · 十种表情 · 已优化透明边缘":"白露 · 十种表情";
             Say(skinState,hint,Success);
         }
         async void ImportCustom(){
@@ -143,7 +143,7 @@ namespace Bailu {
             if(Looks.Custom!=null && MessageBox.Show(this,"用新形象替换上次导入的形象？原始文件不受影响。","导入形象",MessageBoxButton.YesNo,MessageBoxImage.Question,MessageBoxResult.No)!=MessageBoxResult.Yes)return;
             await Run(skinState,"正在检查并导入形象…",async ct=>{
                 var value=await Task.Run(()=>CustomSkin.Import(file,ct),ct);
-                Looks.Custom=value;SelectLook(Looks.CustomId);
+                pet.UseImported(value);if(pet.Panel!=this)RefreshLook();
             });
         }
         void DeleteCustom(){

@@ -8,7 +8,10 @@ using System.Reflection;
 using System.Web.Script.Serialization;
 using System.Diagnostics;
 
+// Smoke.exe must start with the same runtime compatibility defaults as Host.cs.
+#if !TEST_BUILD
 [assembly: System.Runtime.Versioning.TargetFramework(".NETFramework,Version=v4.8", FrameworkDisplayName=".NET Framework 4.8")]
+#endif
 [assembly: AssemblyTitle("白露桌宠")]
 [assembly: AssemblyProduct("Bailu Desktop Pet")]
 [assembly: AssemblyCompany("BailuPet")]

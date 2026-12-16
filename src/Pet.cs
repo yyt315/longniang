@@ -20,12 +20,19 @@ namespace Bailu {
         const string InstanceSuffix="";
 #endif
         internal static readonly string RaiseName=@"Local\BailuPet.Show.7BBAE7DE"+InstanceSuffix;
+        internal static void ConfigureNetworking(){
+            // The stable EXE (including already installed personal hosts) has no target
+            // framework attribute. Set the 4.8 defaults before System.Net caches them.
+            AppContext.SetSwitch("Switch.System.Net.DontEnableSchUseStrongCrypto",false);
+            AppContext.SetSwitch("Switch.System.Net.DontEnableSystemDefaultTlsVersions",false);
+            ServicePointManager.SecurityProtocol=SecurityProtocolType.SystemDefault;
+        }
         public static void Start(){
             using(var mutex=new Mutex(false,@"Local\BailuPet.Window.7BBAE7DE"+InstanceSuffix)){
                 try{if(!mutex.WaitOne(0)){using(var e=EventWaitHandle.OpenExisting(RaiseName))e.Set();return;}}
                 catch(AbandonedMutexException){}catch(WaitHandleCannotBeOpenedException){return;}
                 try{
-                    ServicePointManager.SecurityProtocol=SecurityProtocolType.SystemDefault;
+                    ConfigureNetworking();
                     var app=new Application{ShutdownMode=ShutdownMode.OnExplicitShutdown};
                     var pet=new Pet(); pet.Show();app.Run();
                 } catch(Exception ex){MessageBox.Show("白露暂时无法启动。\n"+ex.GetType().Name+" · 请确认已安装 .NET Framework 4.8。","白露桌宠");}
@@ -33,28 +40,32 @@ namespace Bailu {
             }
         }
     }
-    enum Act {Idle,Walk,Hide,Peek,Return,Nap,Rest}
+    enum Act {Idle,Walk,Hide,Peek,Return,Nap,Rest,Wake}
     enum Perch {None,Taskbar,Chat}
     internal sealed class PetCanvas : FrameworkElement {
-        public double Time, Fold, Phase;
+        public double Time, Fold, Phase, GestureProgress;
+        public Gesture Gesture;
         public bool Lean;
         public PetCanvas(){RenderOptions.SetBitmapScalingMode(this,BitmapScalingMode.HighQuality);}
         public Mood Mood;
         public int Direction=1,Edge;
         public bool Walk,Dragging,Nap,Greet;
-        internal static void DrawPose(DrawingContext dc,Mood mood,double t,bool walk,int dir,bool nap,bool dragging,bool greet,int edge,double fold,bool lean=false,double phase=0,int pixels=384){
+        internal static void DrawPose(DrawingContext dc,Mood mood,double t,bool walk,int dir,bool nap,bool dragging,bool greet,int edge,double fold,bool lean=false,double phase=0,int pixels=384,Gesture motion=Gesture.None,double progress=0){
             double ratio=1-.26*fold;
             double x=128+edge*105*fold,y=140+(edge==0?117:40)*fold;
             dc.PushClip(new RectangleGeometry(new Rect(0,0,256,280)));
             dc.PushTransform(new TranslateTransform(x-128,y-140));
             dc.PushTransform(new RotateTransform(-edge*90*fold,128,140));
             dc.PushTransform(new ScaleTransform(ratio,ratio,128,140));
+            bool animate=motion!=Gesture.None && !walk && !nap && !dragging && !lean && fold==0;
+            if(animate)dc.PushTransform(GestureTrack.Pose(motion,progress,dir));
             Dragon.Draw(dc,mood,t,walk,dir,nap,dragging,greet,false,lean,phase,pixels);
+            if(animate)dc.Pop();
             dc.Pop();dc.Pop();dc.Pop();dc.Pop();
         }
         protected override void OnRender(DrawingContext dc){
             dc.PushTransform(new ScaleTransform(ActualWidth/256,ActualHeight/280));
-            DrawPose(dc,Mood,Time,Walk,Direction,Nap,Dragging,Greet,Edge,Fold,Lean,Phase,(int)Math.Ceiling(ActualWidth*VisualTreeHelper.GetDpi(this).DpiScaleX*2.25)); dc.Pop();
+            DrawPose(dc,Mood,Time,Walk,Direction,Nap,Dragging,Greet,Edge,Fold,Lean,Phase,(int)Math.Ceiling(ActualWidth*VisualTreeHelper.GetDpi(this).DpiScaleX*2.25),Gesture,GestureProgress);dc.Pop();
         }
     }
     internal sealed class Pet : Window {
@@ -66,6 +77,7 @@ namespace Bailu {
         readonly EventWaitHandle raise=new EventWaitHandle(false,EventResetMode.AutoReset,Entry.RaiseName);
         readonly Forms.NotifyIcon tray=new Forms.NotifyIcon();
         readonly Forms.ContextMenuStrip menu=new Forms.ContextMenuStrip();
+        readonly SD.Font menuFont=new SD.Font("Microsoft YaHei UI",9.6f);
         readonly SD.Icon icon;
         public Prefs Options;
         public Panel Panel;
@@ -78,14 +90,16 @@ namespace Bailu {
         Rect frame=Rect.Empty;
         Point feet,goal,down,grab;
         Size pixelSize;
-        double last,until,greeting,expressionUntil,lastScreenCheck,startTime;
+        double last,until,greeting,expressionUntil,lastScreenCheck,startTime,nextFidget;
+        GestureTrack gesture;
         double now{get{return watch.Elapsed.TotalSeconds;}}
         bool dragging,pressed,exit,hideAfter,manualHide,manualPerch;
-        int destination,BalloonPage=3;
+        int destination,BalloonPage=Bailu.Panel.AppearancePage;
         Act mode;
         internal int ScalePercent {get{return PetSizing.Read(Options);}}
         internal int ActivityInterval {get{return Rhythm.Read(Options);}}
-        public static readonly string[] Names={"平静","开心","害羞","惊讶","气鼓鼓","委屈","困困"};
+        public static readonly string[] Names={"平静","开心","害羞","惊讶","气鼓鼓","委屈","困困","俏皮眨眼","眯眼笑","打哈欠"};
+        static readonly string[] Moves={"点头","摇头","左右张望","伸懒腰","原地小跳"};
 
         public Pet(){
             try{Options=Store.Load<Prefs>("desktop.json",false);}catch{Options=new Prefs();}
@@ -96,9 +110,9 @@ namespace Bailu {
             Width=PetSizing.Width(ScalePercent);Height=Width*PetSizing.Aspect;
             Left=SystemParameters.WorkArea.Right-Width-60;Top=SystemParameters.WorkArea.Bottom-Height;
             icon=SD.Icon.ExtractAssociatedIcon(Assembly.GetEntryAssembly().Location);
-            tray.Text="白露桌宠 · 左键打开聊天，右键菜单";tray.Icon=icon;tray.ContextMenuStrip=menu;
-            menu.Font=new SD.Font("Microsoft YaHei UI",9.6f);menu.ShowImageMargin=true;
-            menu.Opening+=(s,e)=>{BuildMenu();e.Cancel=false;};BuildMenu();
+            tray.Text="白露桌宠 · 左键打开主窗口，右键菜单";tray.Icon=icon;tray.ContextMenuStrip=menu;
+            menu.Font=menuFont;menu.ShowImageMargin=true;
+            menu.Opening+=(s,e)=>{BuildMenu();e.Cancel=false;};
             tray.MouseClick+=TrayClick;
             tray.BalloonTipClicked+=(s,e)=>ShowPanel(BalloonPage);
             SourceInitialized+=(s,e)=>{
@@ -130,7 +144,7 @@ namespace Bailu {
                 if(moved){OnDisplay(displays.At(Desktop.Cursor()),feet);Remember();}
                 Idle();
             };
-            MouseRightButtonUp+=(s,e)=>{if(!dragging){var p=Desktop.Cursor();menu.Show(new SD.Point((int)p.X,(int)p.Y));}};
+            MouseRightButtonUp+=(s,e)=>{if(!dragging)ShowPetMenu(Desktop.Cursor());};
             Closing+=(s,e)=>{if(!exit){e.Cancel=true;Shutdown();}};
         }
 
@@ -184,6 +198,7 @@ namespace Bailu {
         void TrayClick(object sender,Forms.MouseEventArgs e){
             if(e.Button==Forms.MouseButtons.Left && !exit && displays!=null)ShowPanel(0);
         }
+        void ShowPetMenu(Point p){menu.Show(new SD.Point((int)p.X,(int)p.Y));}
         void InitPanel(){if(Panel==null)Panel=new Panel(this);}
         internal void ShowPanel(int page){
             InitPanel();
@@ -192,31 +207,41 @@ namespace Bailu {
         public void Shutdown(){
             if(exit)return;
             exit=true;timer.Stop();EndGrab();
-            Remember();if(Panel!=null)Panel.Stop();tray.Visible=false;tray.Dispose();menu.Dispose();icon.Dispose();raise.Dispose();
+            Remember();if(Panel!=null)Panel.Stop();tray.Visible=false;tray.Dispose();menu.Dispose();menuFont.Dispose();icon.Dispose();raise.Dispose();
             Dispatcher.BeginInvoke((Action)(()=>Application.Current.Shutdown()));
         }
         void Add(Forms.ToolStripItemCollection list,string label,Action a,bool tick=false){var item=new Forms.ToolStripMenuItem(label){Checked=tick};item.Click+=(s,e)=>a();list.Add(item);}
+        static Forms.ToolStripMenuItem Submenu(Forms.ToolStripItemCollection items,string caption,PetMenuRenderer theme){
+            var item=new Forms.ToolStripMenuItem(caption);items.Add(item);theme.Apply(item.DropDown);return item;
+        }
         void BuildMenu(){
             while(menu.Items.Count>0)menu.Items[0].Dispose();
+            var display=displays==null?null:displays.At(Desktop.Cursor());
+            var scale=(float)(display==null?Desktop.SystemDpi()/96.0:display.Scale);
+            var look=Looks.Current;var portrait=PetMenuPortrait.MakePortrait(look);
+            var theme=PetMenuRenderer.For(look,portrait,scale);theme.Apply(menu);
             var items=menu.Items;
-            Add(items,"和"+Looks.Name+"聊天…",()=>ShowPanel(0));Add(items,"账号与连接…",()=>ShowPanel(1));
+            items.Add(new PetMenuPortrait(look,portrait,theme));
+            Add(items,"和"+Looks.Name+"聊天…",()=>ShowPanel(Bailu.Panel.ChatPage));Add(items,"账号与连接…",()=>ShowPanel(Bailu.Panel.ConnectionPage));
             items.Add(new Forms.ToolStripSeparator());
             Add(items,"在本屏召回",Recall);Add(items,"出去走走",()=>Go(false));
             Add(items,"趴在任务栏上",()=>Rest(Perch.Taskbar,true),perch==Perch.Taskbar);
             Add(items,"趴在聊天输入框上",()=>Rest(Perch.Chat,true),perch==Perch.Chat);
-            var hide=new Forms.ToolStripMenuItem("躲起来");items.Add(hide);
+            var hide=Submenu(items,"躲起来",theme);
             for(int j=-1;j<=1;j++){int side=j;Add(hide.DropDownItems,new[]{"左侧探头","底边探头","右侧探头"}[j+1],()=>HideAt(side,true));}
-            Add(items,mode==Act.Nap?"叫醒她":"趴云睡觉",()=>{if(mode==Act.Nap)React(Mood.Happy,2);else Sleep(true);});
-            var face=new Forms.ToolStripMenuItem("换个表情");items.Add(face);
-            for(int j=0;j<Names.Length;j++){int k=j;Add(face.DropDownItems,Names[j],()=>React((Mood)k,8),art.Mood==(Mood)j);}
+            Add(items,mode==Act.Nap?"叫醒她":"趴云睡觉",()=>{if(mode==Act.Nap)Wake();else Sleep(true);});
+            var face=Submenu(items,"换个表情",theme);
+            for(int j=0;j<Names.Length;j++){int k=j;Add(face.DropDownItems,Names[j],()=>Express((Mood)k,k>=(int)Mood.Wink?3.2:8),art.Mood==(Mood)j);}
+            var action=Submenu(items,"做个动作",theme);
+            for(int j=0;j<Moves.Length;j++){Gesture kind=(Gesture)(j+1);Add(action.DropDownItems,Moves[j],()=>PlayGesture(kind));}
             items.Add(new Forms.ToolStripSeparator());
-            var looks=new Forms.ToolStripMenuItem("换个形象");items.Add(looks);
+            var looks=Submenu(items,"换个形象",theme);
             foreach(string key in Looks.All){
                 string id=key;if(Looks.Available(id))Add(looks.DropDownItems,Looks.Label(id),()=>Choose(id),Looks.Current==id);
                 else if(CommunityArt.Offered(id))Add(looks.DropDownItems,Looks.Label(id)+" · 首次下载…",()=>{ShowPanel(3);Panel.GetCommunityArt(id);});
             }
             Add(looks.DropDownItems,"管理与导入…",()=>ShowPanel(3));
-            var size=new Forms.ToolStripMenuItem("桌宠大小");items.Add(size);
+            var size=Submenu(items,"桌宠大小",theme);
             for(int j=0;j<PetSizing.Presets.Length;j++){
                 int pct=PetSizing.Presets[j];
                 Add(size.DropDownItems,new[]{"迷你","标准","大号","超大"}[j]+" · "+pct+"%",()=>ScaleTo(pct),ScalePercent==pct);
@@ -225,14 +250,17 @@ namespace Bailu {
             Add(items,"自动溜达和躲藏",()=>SetRoam(!Options.Roam),Options.Roam);
             Add(items,"闲时打盹",()=>{Options.Nap=!Options.Nap;if(!Options.Nap && mode==Act.Nap)Idle();Save();},Options.Nap);
             Add(items,"保持置顶",()=>{Topmost=Options.Always=!Options.Always;Save();},Options.Always);
-            items.Add(new Forms.ToolStripSeparator());Add(items,"外观与活动…",()=>ShowPanel(3));Add(items,"检查更新…",()=>ShowPanel(2));Add(items,"退出白露",Shutdown);
+            items.Add(new Forms.ToolStripSeparator());Add(items,"外观与活动…",()=>ShowPanel(Bailu.Panel.AppearancePage));Add(items,"检查更新…",()=>ShowPanel(Bailu.Panel.UpdatePage));Add(items,"退出白露",Shutdown);
         }
+        internal void UseImported(CustomSkin skin){Looks.Custom=skin;Choose(Looks.CustomId);}
         internal void Choose(string id){
             if(!Looks.Available(id))return;
+            // Switching sprites does not replace the current behavior profile.
             Looks.Current=Options.Appearance=id;Save();
             if(Panel!=null)Panel.RefreshLook();art.InvalidateVisual();
         }
         void ScheduleIdle(){until=now+ActivityInterval;}
+        void ScheduleFidget(){nextFidget=now+rand.Next(46,81);}
         internal void SetActivityInterval(int value){
             value=Rhythm.Limit(value);
             if(ActivityInterval==value)return;
@@ -245,7 +273,7 @@ namespace Bailu {
         internal void SetRoam(bool enabled){
             if(Options.Roam==enabled)return;
             Options.Roam=enabled;
-            if(mode==Act.Idle)ScheduleIdle();
+            if(mode==Act.Idle){ScheduleIdle();ScheduleFidget();}
             Save();if(Panel!=null)Panel.SyncPetControls();
         }
         internal void ScaleTo(int value){
@@ -307,8 +335,10 @@ namespace Bailu {
             }
             EndGrab();
             if(mode==Act.Peek || mode==Act.Hide){Return();return;}
-            if(mode==Act.Nap || mode==Act.Rest){React(Mood.Happy,2);return;}
-            React((Mood)(art.Mood==Mood.Calm?1:((int)art.Mood+1)%7),3.3);
+            if(mode==Act.Nap){Wake();return;}
+            if(mode==Act.Wake)return;
+            if(mode==Act.Rest){React(Mood.Happy,2);return;}
+            Express((Mood)(((int)art.Mood+1)%Names.Length),3.3);
         }
 
         void Idle(){
@@ -318,11 +348,24 @@ namespace Bailu {
                 OnDisplay(Here(),feet);Topmost=Options.Always;
             }
             perch=Perch.None;mode=Act.Idle;art.Lean=art.Nap=art.Walk=false;
-            art.Fold=0;art.Mood=Mood.Calm;greeting=0;ScheduleIdle();
+            art.Fold=0;art.Mood=Mood.Calm;greeting=expressionUntil=0;gesture.Clear();art.Gesture=Gesture.None;ScheduleIdle();ScheduleFidget();
         }
         internal void React(Mood mood,double duration){
-            Idle();art.Mood=mood;expressionUntil=now+duration;
+            Idle();Express(mood,duration);
+        }
+        void Express(Mood mood,double duration){
+            if(mode!=Act.Idle)Idle();
+            art.Mood=mood;expressionUntil=now+duration;
             greeting=mood==Mood.Happy?now+Math.Min(duration,1.8):0;
+        }
+        void PlayGesture(Gesture kind){
+            if(mode!=Act.Idle)Idle();
+            gesture.Start(kind,now);greeting=0;ScheduleFidget();
+        }
+        void Fidget(){
+            int choice=rand.Next(Moves.Length+3);
+            if(choice<Moves.Length)PlayGesture((Gesture)(choice+1));
+            else {Express((Mood)((int)Mood.Wink+choice-Moves.Length),choice==Moves.Length?1.05:1.75);ScheduleFidget();}
         }
         internal void ChatReaction(Mood mood){
             if(perch==Perch.Chat && mode==Act.Rest){art.Mood=mood;expressionUntil=now+2.7;}
@@ -333,10 +376,20 @@ namespace Bailu {
             OnDisplay(target,displays.At(p).Id==target.Id?new Point(p.X,p.Y-8*target.Scale):DisplayMap.Home(target,target.Fit(ScalePercent)));
             if(!Topmost){Topmost=true;Topmost=false;}Remember();
         }
-        void Sleep(bool manual){Idle();mode=Act.Nap;art.Nap=true;until=manual?Double.PositiveInfinity:now+rand.Next(28,65);}
+        void Sleep(bool manual){Idle();mode=Act.Nap;art.Nap=true;until=manual?Double.PositiveInfinity:now+Rhythm.NapLength(rand);}
+        void Wake(){
+            if(mode!=Act.Nap)return;
+            Idle();mode=Act.Wake;gesture.Start(Gesture.Stretch,now);until=gesture.Ends;art.Mood=Mood.Yawn;
+        }
+        void FinishWake(){
+            Idle();if(!Options.Roam)return;
+            var from=Here();var target=Rhythm.Stroll(from,pixelSize,feet,rand,true);
+            if((target-feet).Length>2*from.Scale)WalkTo(target,false,0,false);
+        }
         void Aim(Point at){goal=at;if(Math.Abs(goal.X-feet.X)>1)art.Direction=goal.X>feet.X?1:-1;}
         void WalkTo(Point at,bool hide,int side,bool manual){
-            hideAfter=hide;destination=side;manualHide=manual;mode=Act.Walk;Aim(at);art.Walk=true;art.Phase=0;
+            hideAfter=hide;destination=side;manualHide=manual;mode=Act.Walk;Aim(at);
+            gesture.Clear();art.Gesture=Gesture.None;art.Walk=true;art.Phase=Gait.Cycle*.06;
         }
         bool Ledge(Perch place,out Point target,out Size size){
             var d=Here();size=d.Fit(ScalePercent);
@@ -420,10 +473,9 @@ namespace Bailu {
             }
             var v=goal-feet;
             double speed=Math.Max(47*screen.Scale,Math.Min(105*screen.Scale,pixelSize.Width*.39));
-            if(manualHide || (perch!=Perch.None && manualPerch))speed=Math.Max(speed,v.Length*.95);
+            if(manualHide || (perch!=Perch.None && manualPerch))speed=Math.Max(speed,Math.Min(155*screen.Scale,v.Length*.95));
             double distance=dt*speed;
-            // Gait is tied to distance rather than the wall clock. Bound the cadence for long manual trips.
-            art.Phase+=Math.Min(dt*12,Math.Min(distance,v.Length)*Math.PI*2/(pixelSize.Width*.31));
+            art.Phase=Gait.Advance(art.Phase,Math.Min(distance,v.Length),pixelSize.Width);
             if(v.Length>distance+1){v.Normalize();Paint(feet+v*distance,pixelSize);return;}
             Paint(goal,pixelSize);art.Walk=false;
             if(perch!=Perch.None){Settle();return;}
@@ -431,7 +483,7 @@ namespace Bailu {
             else {Idle();Remember();}
         }
         void Tick(object sender,EventArgs e){
-            double t=now,dt=Math.Min(.12,t-last);last=t;art.Time=t;art.Greet=t<greeting;
+            double t=now,dt=Math.Min(.12,t-last);last=t;art.Time=t;
             RefreshDisplays(t);
             if(raise.WaitOne(0))Recall();
             if(!pressed && !menu.Visible){
@@ -441,7 +493,7 @@ namespace Bailu {
                         if(Options.Nap && (!Options.Roam || rand.Next(100)<14))Sleep(false);
                         else if(Options.Roam)Go(true);
                         else ScheduleIdle();
-                    }
+                    }else if(Options.Roam && t>=nextFidget && t>=expressionUntil && !gesture.Playing(t))Fidget();
                 }else if(mode==Act.Walk)WalkStep(t,dt);
                 else if(mode==Act.Rest){
                     if(t>expressionUntil)art.Mood=Mood.Calm;
@@ -451,9 +503,11 @@ namespace Bailu {
                     if(art.Fold>=1){mode=Act.Peek;art.Mood=Mood.Calm;until=manualHide?double.PositiveInfinity:t+rand.Next(15,33);}}
                 else if(mode==Act.Peek && t>=until)Return();
                 else if(mode==Act.Return){art.Fold=1-Ease(DisplayMap.Clamp((t-startTime)/.46,0,1));if(art.Fold<=0)React(Mood.Happy,2);}
-                else if(mode==Act.Nap && t>=until)Idle();
+                else if(mode==Act.Nap && t>=until)Wake();
+                else if(mode==Act.Wake && t>=until)FinishWake();
             }
-            int delay=mode==Act.Nap?105:mode==Act.Peek?83:mode==Act.Rest?(perch==Perch.Chat?40:80):(mode==Act.Idle&&!dragging&&!art.Greet)?80:33;
+            art.Greet=t<greeting;art.Gesture=gesture.Playing(t)?gesture.Kind:Gesture.None;art.GestureProgress=gesture.Progress(t);
+            int delay=mode==Act.Nap?105:mode==Act.Peek?83:mode==Act.Rest?(perch==Perch.Chat?40:80):(mode==Act.Idle&&!dragging&&!art.Greet&&art.Gesture==Gesture.None)?80:33;
             if(timer.Interval.TotalMilliseconds!=delay)timer.Interval=TimeSpan.FromMilliseconds(delay);
             art.InvalidateVisual();
         }

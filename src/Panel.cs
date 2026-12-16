@@ -2,6 +2,7 @@ using System;
 using System.Linq;
 using System.Collections.Generic;
 using System.Windows;
+using System.Windows.Automation;
 using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
 using System.Windows.Media;
@@ -15,12 +16,16 @@ using System.IO;
 
 namespace Bailu {
     internal sealed partial class Panel : Window {
+        internal const int ChatPage=0, ConnectionPage=1, UpdatePage=2, AppearancePage=3, HelpPage=4;
+        static readonly int[] NavPages={ChatPage,ConnectionPage,AppearancePage};
         static readonly Brush Ink=C("263144"), Dim=C("58657A"), Subtle=C("707890"), Accent=C("6250A1"), Deep=C("473785"), Frost=C("F0EDFA"), Divider=C("E2E5EF"), Bg=C("F5F6FB"), Paper=Brushes.White, ErrorInk=C("A03750"), Success=C("1E735C");
         readonly Pet pet;
         Book book;
         readonly ContentControl host=new ContentControl();
-        readonly Button[] nav=new Button[4];
-        readonly FrameworkElement[] sheets=new FrameworkElement[4];
+        readonly Button[] nav=new Button[NavPages.Length];
+        readonly FrameworkElement[] sheets=new FrameworkElement[HelpPage+1];
+        readonly Button gear;
+        readonly ContextMenu gearMenu;
         readonly Image avatar=new Image{Width=54,Height=54,Stretch=Stretch.Uniform};
         TextBlock subtitle;
         CancellationTokenSource busy;
@@ -37,12 +42,19 @@ namespace Bailu {
             var mast=new Border{Background=bg,BorderBrush=Divider,BorderThickness=new Thickness(0,0,0,1),Padding=new Thickness(23,17,23,17)};
             var header=new DockPanel{LastChildFill=true};var badge=new Border{Width=54,Height=54,CornerRadius=new CornerRadius(16),Background=Paper,Child=avatar,ClipToBounds=true};
             DockPanel.SetDock(badge,Dock.Left);header.Children.Add(badge);
+            gearMenu=BuildGearMenu();
+            gear=Button("",()=>{gearMenu.IsOpen=true;});gear.Width=36;gear.Height=36;gear.Padding=new Thickness(8);
+            gear.VerticalAlignment=VerticalAlignment.Top;gear.Margin=new Thickness(9,0,0,0);gear.Foreground=Deep;
+            gear.Content=GearIcon();gear.ToolTip="版本更新和使用帮助";AutomationProperties.SetName(gear,"设置菜单：版本更新和使用帮助");
+            gearMenu.PlacementTarget=gear;gear.ContextMenu=gearMenu;
+            gear.PreviewKeyDown+=(s,e)=>{if(e.Key==Key.Down){gearMenu.IsOpen=true;e.Handled=true;}};
+            DockPanel.SetDock(gear,Dock.Right);header.Children.Add(gear);
             var v=new StackPanel{Orientation=Orientation.Vertical,Margin=new Thickness(14,0,0,0),VerticalAlignment=VerticalAlignment.Center};
             v.Children.Add(T("白露桌宠",24,Ink,true));subtitle=T("BAILU   /   "+Looks.Label(Looks.Current),11,Deep,false,new Thickness(1,3,0,0));v.Children.Add(subtitle);header.Children.Add(v);mast.Child=header;root.Children.Add(mast);
-            var bar=new UniformGrid{Columns=4,Margin=new Thickness(18,14,18,3)};string[] labels={"聊天","账号与连接","版本更新","外观与活动"};
-            for(int i=0;i<nav.Length;i++){int n=i;nav[i]=Button(labels[i],()=>Select(n));nav[i].Margin=new Thickness(5,0,5,0);bar.Children.Add(nav[i]);}
+            var bar=new UniformGrid{Columns=nav.Length,Margin=new Thickness(18,14,18,3)};string[] labels={"聊天","账号与连接","外观与活动"};
+            for(int i=0;i<nav.Length;i++){int n=NavPages[i];nav[i]=Button(labels[i],()=>Select(n));nav[i].Margin=new Thickness(5,0,5,0);bar.Children.Add(nav[i]);}
             Grid.SetRow(bar,1);root.Children.Add(bar);Grid.SetRow(host,2);root.Children.Add(host);Content=root;
-            Closing+=(s,e)=>{if(!closing){e.Cancel=true;Hide();}};
+            Closing+=(s,e)=>{gearMenu.IsOpen=false;if(!closing){e.Cancel=true;Hide();}};
         }
         internal void Open(int target,Display screen,Point from){
             if(WindowState==WindowState.Minimized)WindowState=WindowState.Normal;
@@ -67,14 +79,23 @@ namespace Bailu {
                 DisplayMap.Clamp(from.Y-height*.47,work.Top,work.Bottom-height-inset));
         }
         internal void Select(int target){
+            if(target<ChatPage || target>HelpPage)throw new ArgumentOutOfRangeException("target");
             page=target;
-            if(page==0 && book.Active==Book.DeepSeekWeb)host.Content=DeepSeekChat();
+            if(page==ChatPage && book.Active==Book.DeepSeekWeb)host.Content=DeepSeekChat();
             else{
-                if(sheets[page]==null)sheets[page]=page==0?BuildChat():page==1?BuildConnect():page==2?BuildUpdate():BuildSkin();
+                if(sheets[page]==null)sheets[page]=BuildSheet(page);
                 host.Content=sheets[page];
             }
-            for(int i=0;i<nav.Length;i++){nav[i].Background=i==page?Accent:Paper;nav[i].Foreground=i==page?Paper:Ink;nav[i].BorderBrush=i==page?Accent:Divider;}
-            if(page==0)RefreshChat();if(page==1)AccountHint();
+            for(int i=0;i<nav.Length;i++){bool selected=NavPages[i]==page;nav[i].Background=selected?Accent:Paper;nav[i].Foreground=selected?Paper:Ink;nav[i].BorderBrush=selected?Accent:Divider;}
+            bool utility=page==UpdatePage || page==HelpPage;gear.Background=utility?Frost:Paper;gear.BorderBrush=utility?Accent:Divider;
+            if(page==ChatPage)RefreshChat();if(page==ConnectionPage)AccountHint();
+        }
+        FrameworkElement BuildSheet(int target){
+            switch(target){
+                case ChatPage:return BuildChat();case ConnectionPage:return BuildConnect();case UpdatePage:return BuildUpdate();
+                case AppearancePage:return BuildSkin();case HelpPage:return BuildHelp();
+                default:throw new ArgumentOutOfRangeException("target");
+            }
         }
         internal void RefreshAvatar(){avatar.Source=Dragon.Render(144,Mood.Calm,true);}
         internal void RefreshLook(){

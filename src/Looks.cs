@@ -26,17 +26,22 @@ namespace Bailu {
         }
         // Unknown silhouettes are fitted, not cut using the dragon's limb masks.
         internal static void DrawCustom(DrawingContext c,Mood mood,double time,bool walk,int dir,bool nap,bool drag,bool greet,bool portrait,bool lean,double phase){
-            var image=Custom.Picture(nap?Mood.Sleep:mood,walk,lean,phase);
+            var image=Custom.Picture(walk?Mood.Calm:nap?Mood.Sleep:mood,walk,lean,phase);
             double breath=portrait?0:Math.Sin(time*(nap?1.55:2.45));
-            double step=walk && Custom.StepCount==0?Math.Sin(phase):0;
-            double hop=Math.Abs(step)*8+(greet?Math.Max(0,Math.Sin(time*8))*4:0);
+            bool stride=walk && Custom.StepCount==0,perch=lean && !Custom.HasRest;
+            bool effect=Expressions.Extra(mood) && !Custom.HasExpression(mood) && !walk && !nap && !portrait && !lean;
+            double step=stride?Math.Sin(phase):0;
+            double hop=Math.Abs(step)*6+(greet?Math.Max(0,Math.Sin(time*8))*4:0);
             double maxHeight=portrait?243:lean?(Custom.HasRest?182:156):nap?171:244;
             double scale=Math.Min((portrait?243:214.0)/image.PixelWidth,maxHeight/image.PixelHeight);
             double w=image.PixelWidth*scale,h=image.PixelHeight*scale;
             double bottom=portrait?128+h*.5:lean?280:nap?229:256-hop;
-            c.PushTransform(new ScaleTransform(dir<0?-1:1,1+breath*.015,128,bottom));
-            if(!portrait && !lean)c.PushTransform(new RotateTransform(drag?Math.Sin(time*8)*7:step*4+(nap?-6:0),128,bottom-h*.5));
+            c.PushTransform(new ScaleTransform(dir<0?-1:1,(perch?.82:1)+breath*.015,128,bottom));
+            if(!portrait && !lean)c.PushTransform(new RotateTransform(drag?Math.Sin(time*8)*7:step*2+(nap?-6:effect?(mood==Mood.Wink?3:-3):0),128,bottom-h*.5));
+            if(stride)c.PushTransform(Gait.Torso(128,bottom,.91,.09,2,0));
             c.DrawImage(image,new Rect(128-w*.5,bottom-h,w,h));
+            if(stride)c.Pop();
+            if(effect)Expressions.ForUnknownShape(c,mood,time);
             if(!portrait && !lean)c.Pop();c.Pop();
             if(nap)Dragon.Sleeping(c,time);
         }

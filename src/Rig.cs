@@ -14,33 +14,41 @@ namespace Bailu {
         static Pen Line(uint color,double width){var p=new Pen(Solid(color),width){StartLineCap=PenLineCap.Round,EndLineCap=PenLineCap.Round,LineJoin=PenLineJoin.Round};p.Freeze();return p;}
         static readonly Geometry Hem=Shape("M0 0 H384 V480 H219 L219 444 Q216 438 217 430 L221 419 L214 426 L207 431 L199 434 L196 436 L190 437 L184 436 L176 434 L173 430 L166 430 L160 425 L165 439 L163 448 L161 480 H0 Z");
         static readonly Geometry Shoe=Shape("M164.5 435 Q167 441 177 443 Q181 439 185 443 L188 445 L189 442 Q192 448 191 457 Q190 463 181 461 Q161 457 164.5 435 Z");
-        static readonly Geometry Calf=Shape("M166 414 Q164 425 165.6 438 Q168 447 183 449 L189 445 Q186 431 185.5 415 Z");
         static readonly Brush Skin=Fade(0xc4909f,0xffe5dd),Lace=Fade(0xffffff,0xd9d9f8),Cuff=Fade(0xf5f6ff,0xbdbce3);
         static readonly Pen LegLine=Line(0x65405b,1.4),Rim=Line(0x564969,1.6),Thread=Line(0xa7a2d1,1.35),Finger=Line(0xd09491,1.12);
         static readonly Brush Under=Solid(0x9a92c2),Hand=Fade(0xffefe6,0xffcfc5),Snow=Solid(0xfffeff);
         static readonly Geometry SkirtShadow=Shape("M149 406 L229 408 L221 435 Q197 446 183 442 L159 437 Z");
-        static void Foot(DrawingContext c,BitmapSource art,double phase,int side){
-            double swing=side*Math.Cos(phase),lift=Math.Max(0,side*Math.Sin(phase));
-            lift=lift*lift*(3-2*lift);
-            double x=191+side*(21+8*lift)+swing*12;
-            c.PushTransform(new TranslateTransform(x-177,-18*lift));
-            c.PushTransform(new RotateTransform(-side*(4+14*lift)+swing*5,177,449));
-            if(side>0)c.PushTransform(new ScaleTransform(-1,1,177,447));
-            c.DrawGeometry(Skin,LegLine,Calf);
-            c.PushClip(Shoe);c.DrawImage(art,Source);c.Pop();
-            if(side>0)c.Pop();c.Pop();c.Pop();
+        const double SpriteScale=.53125;
+        static void Foot(DrawingContext c,BitmapSource art,double phase,bool far){
+            var step=Gait.Foot(phase,far);
+            double root=far?182:199, x=root+step.X/SpriteScale, lift=step.Lift*(far?28:33)+(far?4:0), ankle=443-lift;
+            var leg=new StreamGeometry();using(var p=leg.Open()){
+                p.BeginFigure(new Point(root-9,412),true,true);
+                p.QuadraticBezierTo(new Point((x+root)*.5-11,432-lift*.36),new Point(x-10,ankle),true,false);
+                p.QuadraticBezierTo(new Point(x,ankle+6),new Point(x+10,ankle),true,false);
+                p.QuadraticBezierTo(new Point((x+root)*.5+9,428-lift*.37),new Point(root+9,413),true,false);
+            }
+            c.DrawGeometry(Skin,LegLine,leg);
+            c.PushTransform(new TranslateTransform(x-177,-lift));
+            c.PushTransform(new RotateTransform(-17*step.Lift,177,448));
+            // Both shoes are projected to point ahead; "far" is depth, not left/right a mirror apart.
+            c.PushTransform(new ScaleTransform(1.15,far?.90:1,177,448));
+            c.PushClip(Shoe);c.DrawImage(art,Source);c.Pop();c.Pop();c.Pop();c.Pop();
         }
         internal static void Stride(DrawingContext c,BitmapSource art,int dir,double phase){
             double bob=Math.Sin(phase),up=bob*bob;
             c.PushTransform(new ScaleTransform(dir<0?-1:1,1,128,140));
-            c.PushTransform(new TranslateTransform(26,9));c.PushTransform(new ScaleTransform(.53125,.53125));
-            c.DrawGeometry(Under,null,SkirtShadow);
-            Foot(c,art,phase,-1);Foot(c,art,phase,1);
+            c.PushTransform(new TranslateTransform(26,9));c.PushTransform(new ScaleTransform(SpriteScale,SpriteScale));
+            c.PushTransform(Gait.Torso(191,417,.79,.076,3,-2-up*4));c.DrawGeometry(Under,null,SkirtShadow);c.Pop();
+            Foot(c,art,phase,true);Foot(c,art,phase,false);
             // The hem moves above the separately planted feet; no copies of the original shoes remain.
-            c.PushTransform(new TranslateTransform(bob*2,-5-up*4));
-            c.PushTransform(new RotateTransform(-1.3+bob*1.55,192,416));
-            c.PushClip(Hem);c.DrawImage(art,Source);c.Pop();c.Pop();c.Pop();
+            c.PushTransform(Gait.Torso(191,417,.77,.103,3+bob*2,-4-up*4));
+            c.PushClip(Hem);c.DrawImage(StrideFace.Turn(art,Looks.DragonId),Source);c.Pop();c.Pop();
             c.Pop();c.Pop();c.Pop();
+        }
+        internal static void DrawSprite(DrawingContext c,BitmapSource art,Mood mood,double x,double y,double scale){
+            c.PushTransform(new TranslateTransform(x,y));c.PushTransform(new ScaleTransform(scale,scale));
+            c.DrawImage(art,Source);Expressions.Draw(c,mood,Looks.DragonId);c.Pop();c.Pop();
         }
 
         // The arms and cuffs sit on a fixed ledge; the head and side locks breathe above them.
@@ -61,12 +69,12 @@ namespace Bailu {
             c.DrawEllipse(Snow,null,new Point(158,284),3.7,1.4);
             if(mirror)c.Pop();
         }
-        internal static void Lean(DrawingContext c,BitmapSource art,double t){
+        internal static void Lean(DrawingContext c,BitmapSource art,Mood mood,double t){
             const double k=.60;
             c.PushTransform(new TranslateTransform(128-192*k,280-316*k));c.PushTransform(new ScaleTransform(k,k));
             c.PushTransform(new TranslateTransform(0,2.6*Math.Sin(t*1.68)));
             c.PushTransform(new RotateTransform(1.1*Math.Sin(t*.91),192,248));
-            c.PushClip(Upper);c.DrawImage(art,Source);c.Pop();c.Pop();c.Pop();
+            c.PushClip(Upper);c.DrawImage(art,Source);Expressions.Draw(c,mood,Looks.DragonId);c.Pop();c.Pop();c.Pop();
             c.DrawGeometry(Lace,Thread,Bib);Arm(c,false);Arm(c,true);
             c.Pop();c.Pop();
         }
