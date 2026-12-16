@@ -67,8 +67,12 @@ namespace Bailu {
                 DisplayMap.Clamp(from.Y-height*.47,work.Top,work.Bottom-height-inset));
         }
         internal void Select(int target){
-            page=target;if(sheets[page]==null)sheets[page]=page==0?BuildChat():page==1?BuildConnect():page==2?BuildUpdate():BuildSkin();
-            host.Content=sheets[page];
+            page=target;
+            if(page==0 && book.Active==Book.DeepSeekWeb)host.Content=DeepSeekChat();
+            else{
+                if(sheets[page]==null)sheets[page]=page==0?BuildChat():page==1?BuildConnect():page==2?BuildUpdate():BuildSkin();
+                host.Content=sheets[page];
+            }
             for(int i=0;i<nav.Length;i++){nav[i].Background=i==page?Accent:Paper;nav[i].Foreground=i==page?Paper:Ink;nav[i].BorderBrush=i==page?Accent:Divider;}
             if(page==0)RefreshChat();if(page==1)AccountHint();
         }
@@ -77,7 +81,7 @@ namespace Bailu {
             RefreshAvatar();subtitle.Text="BAILU   /   "+Looks.Label(Looks.Current);RefreshChat();
             if(skinState!=null)SkinHint();
         }
-        internal void Stop(){closing=true;if(busy!=null)busy.Cancel();Close();}
+        internal void Stop(){closing=true;if(busy!=null)busy.Cancel();ReleaseDeepSeek();Close();}
         async Task Run(TextBlock status,string wait,Func<CancellationToken,Task> work,int timeout=95000){
             if(busy!=null){Say(status,"正在处理另一项操作。可先点「取消」再重试。",ErrorInk);return;}
             using(var cts=new CancellationTokenSource(timeout)){

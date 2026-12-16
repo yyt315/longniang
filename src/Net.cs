@@ -22,14 +22,8 @@ namespace Bailu {
     }
     internal static class Net {
         internal const string Official="https://api.openai.com/v1";
-        internal const string DeepSeek="https://api.deepseek.com";
         internal static string Prompt {get{return "你是"+Looks.Persona+"，住在用户的 Windows 桌面上。自然亲切，默认用简短中文回复，认真回答问题，不声称能看到屏幕、操作电脑或读取文件。";}}
-        // The documented DeepSeek endpoints have no gateway prefix. Never derive an official
-        // destination from an editable gateway field or a stored URL.
-        static string Root(Book book,int id){return id==3?DeepSeek:id==2?Base(book.Gateway.Base):Official;}
-#if TEST_BUILD
-        internal static HttpClient Fixture;
-#endif
+        static string Root(Book book,int id){return id==2?Base(book.Gateway.Base):Official;}
         static readonly HttpClient Client=new HttpClient(new HttpClientHandler {
             AllowAutoRedirect=false,UseCookies=false,UseDefaultCredentials=false,
             AutomaticDecompression=DecompressionMethods.GZip|DecompressionMethods.Deflate
@@ -59,11 +53,7 @@ namespace Bailu {
                 req.Headers.UserAgent.ParseAdd("BailuPet/"+Store.Release);
                 if(!String.IsNullOrWhiteSpace(key)) req.Headers.Authorization=new AuthenticationHeaderValue("Bearer",key);
                 req.Content=body;
-                var transport=Client;
-#if TEST_BUILD
-                transport=Fixture??Client;
-#endif
-                using(var reply=await transport.SendAsync(req,HttpCompletionOption.ResponseHeadersRead,cancel).ConfigureAwait(false)) {
+                using(var reply=await Client.SendAsync(req,HttpCompletionOption.ResponseHeadersRead,cancel).ConfigureAwait(false)) {
                     int status=(int)reply.StatusCode;
                     if(status>=300 && status<400)throw new Notice("接口要求重定向。为保护账号，请直接填写最终地址。");
                     if(status==401) throw new Notice(plan?"ChatGPT 授权无效或已过期，请重新登录。":"认证失败 (401)，请检查该服务的密钥。");
@@ -128,17 +118,12 @@ namespace Bailu {
                 return book.Chat.Access;
             }
             string url=Root(book,id);
-            if(id==3 && String.IsNullOrWhiteSpace(p.Key))throw new Notice("请填写在 DeepSeek 开放平台创建的 API Key，而不是网页登录密码。");
             if(String.IsNullOrWhiteSpace(p.Key) && !new Uri(url).IsLoopback)throw new Notice("请填写该服务的 API Key。");
             return p.Key;
         }
         internal static List<ModelChoice> ModelCatalog(Dictionary<string,object> o,int id){
             IEnumerable<ModelChoice> raw;
             if(id==0)raw=o.Items("models").Select(Data.Obj).Where(x=>x.Str("visibility")=="list").Select(x=>new ModelChoice(x.Str("slug"),x.Str("display_name")));
-            else if(id==3)raw=o.Items("data").Select(Data.Obj)
-                .Where(x=>(x.Items("input_modalities").Length==0 || x.Items("input_modalities").Contains("text")) &&
-                    (x.Items("output_modalities").Length==0 || x.Items("output_modalities").Contains("text")))
-                .Select(x=>new ModelChoice(x.Str("id"),x.Str("name")));
             else raw=o.Items("data").Select(x=>new ModelChoice(Data.Obj(x).Str("id"),""));
             var r=raw.Where(x=>x.Id.Length>0 && x.Id.Length<=180).GroupBy(x=>x.Id).Select(g=>g.First()).Take(800).ToList();
             if(r.Count==0)throw new Notice("服务没有返回可用模型，请手动填写模型 ID。");
@@ -161,9 +146,7 @@ namespace Bailu {
             if(p.Responses)body=new {model=p.Model,instructions=persona,input=history,store=false,stream=id==0};
             else {
                 var lines=new List<Line>{new Line("system",persona)};lines.AddRange(history);
-                // Only text replies are retained; a lightweight chat does not need a reasoning transcript.
-                if(id==3)body=new {model=p.Model,messages=lines,stream=false,thinking=new {type="disabled"}};
-                else body=new {model=p.Model,messages=lines,stream=false};
+                body=new {model=p.Model,messages=lines,stream=false};
             }
             string path=Root(b,id)+(p.Responses?"/responses":"/chat/completions");
             var payload=new StringContent(Store.Json.Serialize(body),Encoding.UTF8,"application/json");

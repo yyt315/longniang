@@ -1,8 +1,14 @@
 <?xml version="1.0" encoding="UTF-8"?>
-<Wix xmlns="http://schemas.microsoft.com/wix/2006/wi">
+<Wix xmlns="http://schemas.microsoft.com/wix/2006/wi" xmlns:util="http://schemas.microsoft.com/wix/UtilExtension">
   <Product Id="*" Name="白露桌宠" Language="2052" Codepage="936" Version="$(var.Version)" Manufacturer="BailuPet" UpgradeCode="964C48A0-EBDD-4EFF-8E91-5C1B9CA4E57D">
     <Package InstallerVersion="500" Compressed="yes" InstallScope="perUser" Platform="x64" InstallPrivileges="limited" SummaryCodepage="936" Keywords="Installer" Description="白露桌宠 · Windows x64" />
+    <?if $(var.Personal) = True ?>
+    <!-- A complete host can be moved transactionally. -->
+    <MajorUpgrade AllowSameVersionUpgrades="no" Schedule="afterInstallInitialize" DowngradeErrorMessage="此电脑已有较新版本的白露桌宠。" />
+    <?else?>
+    <!-- OTA must leave a higher-version personal host in place. -->
     <MajorUpgrade AllowSameVersionUpgrades="no" Schedule="afterInstallExecute" DowngradeErrorMessage="此电脑已有较新版本的白露桌宠。" />
+    <?endif?>
     <MediaTemplate EmbedCab="yes" />
     <Property Id="ARPPRODUCTICON" Value="Bailu.ico" />
     <Icon Id="Bailu.ico" SourceFile="$(var.Icon)" />
@@ -13,7 +19,27 @@
     <Property Id="WIXUI_EXITDIALOGOPTIONALCHECKBOXTEXT" Value="启动白露桌宠" />
     <Property Id="WIXUI_EXITDIALOGOPTIONALCHECKBOX" Value="1" />
     <WixVariable Id="WixUILicenseRtf" Value="$(var.License)" />
-    <UIRef Id="WixUI_Minimal" />
+    <Property Id="WIXUI_INSTALLDIR" Value="INSTALLFOLDER" />
+    <Property Id="INSTALLFOLDER" Secure="yes" />
+    <Property Id="PREVIOUSFOLDER" Secure="yes">
+      <RegistrySearch Id="PreviousInstall" Root="HKCU" Key="Software\BailuPet\Installer" Name="InstallFolder" Type="raw" Win64="yes" />
+    </Property>
+    <SetProperty Id="INSTALLFOLDER" Value="[PREVIOUSFOLDER]" Before="CostFinalize" Sequence="both">PREVIOUSFOLDER AND NOT INSTALLFOLDER</SetProperty>
+    <SetProperty Id="ARPINSTALLLOCATION" Value="[INSTALLFOLDER]" After="CostFinalize" Sequence="execute" />
+    <UIRef Id="WixUI_InstallDir" />
+    <!-- Detect only; never kill the running copy or defer replacement until reboot. -->
+    <util:CloseApplication Id="CheckPet" Target="BailuPet.exe" CloseMessage="no" RebootPrompt="no" Property="BAILU_RUNNING">NOT UPGRADINGPRODUCTCODE</util:CloseApplication>
+    <CustomAction Id="PetIsOpen" Error="白露桌宠正在运行。请右键单击托盘里的白露，选择“退出白露”，然后重新运行安装程序。现有版本未更改。" />
+    <?if $(var.Personal) = False ?>
+    <CustomAction Id="KeepHostFolder" Error="公开版升级需要保留原安装位置，避免丢失个人版内嵌形象。请使用原位置，或使用完整个人版安装包迁移。" />
+    <?endif?>
+    <InstallExecuteSequence>
+      <Custom Action="WixCloseApplications" Before="InstallValidate">NOT UPGRADINGPRODUCTCODE</Custom>
+      <Custom Action="PetIsOpen" After="WixCloseApplications">BAILU_RUNNING AND NOT UPGRADINGPRODUCTCODE</Custom>
+      <?if $(var.Personal) = False ?>
+      <Custom Action="KeepHostFolder" Before="InstallValidate">WIX_UPGRADE_DETECTED AND ((PREVIOUSFOLDER AND NOT (INSTALLFOLDER ~= PREVIOUSFOLDER)) OR (NOT PREVIOUSFOLDER AND NOT (INSTALLFOLDER ~= DefaultPetDir)))</Custom>
+      <?endif?>
+    </InstallExecuteSequence>
     <CustomAction Id="LaunchPet" FileKey="PetExe" ExeCommand="" Execute="immediate" Return="asyncNoWait" Impersonate="yes" />
     <UI>
       <Publish Dialog="ExitDialog" Control="Finish" Event="DoAction" Value="LaunchPet" Order="1">WIXUI_EXITDIALOGOPTIONALCHECKBOX = 1 AND NOT Installed</Publish>
@@ -22,14 +48,29 @@
       <Directory Id="LocalAppDataFolder"><Directory Id="UserPrograms" Name="Programs"><Directory Id="INSTALLFOLDER" Name="BailuPet" /></Directory></Directory>
       <Directory Id="ProgramMenuFolder"><Directory Id="PetMenu" Name="白露桌宠" /></Directory>
     </Directory>
+    <SetProperty Id="DefaultPetDir" Value="[UserPrograms]BailuPet\" After="CostFinalize" Sequence="execute" />
     <DirectoryRef Id="INSTALLFOLDER">
       <Component Id="PetFiles" Guid="82F88155-A2DA-44D3-AFF5-DC04AA7B6E3A" Win64="yes">
         <File Id="PetExe" Source="$(var.Exe)" KeyPath="no" />
         <RegistryValue Root="HKCU" Key="Software\BailuPet\Installer" Name="Files" Type="integer" Value="1" KeyPath="yes" />
+        <RegistryValue Root="HKCU" Key="Software\BailuPet\Installer" Name="InstallFolder" Type="string" Value="[INSTALLFOLDER]" />
         <RemoveFolder Id="RemovePetFolder" On="uninstall" />
       </Component>
       <Component Id="PetCore" Guid="C82CD4DD-C01C-42EF-8605-AF3B713CC2D2" Win64="yes">
         <File Id="CoreDll" Source="$(var.Core)" KeyPath="yes" />
+      </Component>
+      <Component Id="BrowserCore" Guid="48BB48DB-F12C-404A-9D8E-E7CE5DCAB0CE" Win64="yes">
+        <File Id="WebCore" Source="$(var.Build)\Microsoft.Web.WebView2.Core.dll" KeyPath="yes" />
+      </Component>
+      <Component Id="BrowserWpf" Guid="AF187ECE-2FEF-46FF-9893-47A34F795204" Win64="yes">
+        <File Id="WebWpf" Source="$(var.Build)\Microsoft.Web.WebView2.Wpf.dll" KeyPath="yes" />
+      </Component>
+      <Component Id="BrowserLoader" Guid="D31D0C5B-EDD3-4244-A635-A476F567E815" Win64="yes">
+        <File Id="WebLoader" Source="$(var.Build)\WebView2Loader.dll" KeyPath="yes" />
+      </Component>
+      <Component Id="BrowserNotices" Guid="03902C36-BA41-4FD8-9072-E2C14502E688" Win64="yes">
+        <File Id="WebTerms" Source="$(var.Build)\WebView2-LICENSE.txt" KeyPath="yes" />
+        <File Id="WebNotice" Source="$(var.Build)\WebView2-NOTICE.txt" />
       </Component>
     </DirectoryRef>
     <DirectoryRef Id="PetMenu">
@@ -43,6 +84,10 @@
       <ComponentRef Id="PetFiles" />
       <ComponentRef Id="PetLinks" />
       <ComponentRef Id="PetCore" />
+      <ComponentRef Id="BrowserCore" />
+      <ComponentRef Id="BrowserWpf" />
+      <ComponentRef Id="BrowserLoader" />
+      <ComponentRef Id="BrowserNotices" />
     </Feature>
   </Product>
 </Wix>

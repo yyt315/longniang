@@ -3,17 +3,17 @@
   <String Id="Caption">[WixBundleName] 安装程序</String>
   <String Id="Title">[WixBundleName]</String>
   <String Id="InstallVersion">版本 [WixBundleVersion]</String>
-  <String Id="ConfirmCancelMessage">确定取消安装吗？</String>
+  <String Id="ConfirmCancelMessage">确定取消吗？请等待当前步骤安全结束并回滚桌宠安装。</String>
   <String Id="ExecuteUpgradeRelatedBundleMessage">上一版本</String>
   <String Id="HelpHeader">安装帮助</String>
   <String Id="HelpText">默认安装程序。/repair 修复，/uninstall 卸载，/layout [目录] 解出离线安装文件。
 /passive 显示精简界面，/quiet 静默运行，/norestart 不自动重启，/log [文件] 指定日志位置。</String>
   <String Id="HelpCloseButton">关闭</String>
   <String Id="InstallAcceptCheckbox">我同意许可条款</String>
-  <String Id="InstallOptionsButton">选项</String>
+  <String Id="InstallOptionsButton">安装位置</String>
   <String Id="InstallInstallButton">安装</String>
-  <String Id="InstallCloseButton">关闭</String>
-  <String Id="OptionsHeader">安装选项</String>
+  <String Id="InstallCloseButton">取消</String>
+  <String Id="OptionsHeader">选择安装位置</String>
   <String Id="OptionsLocationLabel">安装位置：</String>
   <String Id="OptionsBrowseButton">浏览</String>
   <String Id="OptionsOkButton">确定</String>

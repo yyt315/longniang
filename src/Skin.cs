@@ -67,7 +67,8 @@ namespace Bailu {
                 try{if(File.Exists(Cached) && KnownSkinOnly(Cached))File.Delete(Cached);}catch{/* A locked or custom archive is left intact. */}
                 return true;
             }
-            // Public builds can still open an existing 1.1 installation's art. Never write new loose art.
+            imported=CommunityArt.Read(Looks.DragonId);if(imported!=null)return true;
+            // Continue to recognize pre-1.2 archives, without writing loose art.
             try{if(File.Exists(Cached)){Use(ReadZip(Cached));return true;}}catch{}
             return false;
         }
@@ -97,7 +98,7 @@ namespace Bailu {
         }
         static byte[] Read(Stream src,long limit){using(var dest=new MemoryStream()){
             byte[] buf=new byte[8192];int n;while((n=src.Read(buf,0,buf.Length))!=0){if(dest.Length+n>limit)throw new Notice("皮肤图片大小异常。");dest.Write(buf,0,n);}return dest.ToArray();}}
-        static void Verify(byte[] raw,int i){
+        internal static void Verify(byte[] raw,int i){
             if(raw.Length<PngHeader.Length)throw new Notice("皮肤文件不完整。");
             for(int j=0;j<PngHeader.Length;j++)if(raw[j]!=PngHeader[j])throw new Notice("皮肤尺寸或格式不匹配。");
             using(var sha=SHA256.Create())if(!BitConverter.ToString(sha.ComputeHash(raw)).Replace("-","").Equals(Digests[i],StringComparison.OrdinalIgnoreCase))throw new Notice("立绘与参考版本不一致。请用配套原版皮肤包，或选择从原项目下载。");

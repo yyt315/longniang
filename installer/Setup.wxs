@@ -2,9 +2,13 @@
 <Wix xmlns="http://schemas.microsoft.com/wix/2006/wi" xmlns:bal="http://schemas.microsoft.com/wix/BalExtension" xmlns:util="http://schemas.microsoft.com/wix/UtilExtension">
   <Bundle Name="白露桌宠" Manufacturer="BailuPet" Version="$(var.Version).0" UpgradeCode="7D408EB1-5150-4D5E-9E6A-2F890AF447F7" IconSourceFile="$(var.Icon)" Compressed="yes" DisableModify="yes" DisableRemove="yes">
     <BootstrapperApplicationRef Id="WixStandardBootstrapperApplication.RtfLicense">
-      <bal:WixStandardBootstrapperApplication LicenseFile="$(var.License)" LocalizationFile="$(var.SetupLoc)" SuppressOptionsUI="yes" ShowVersion="yes" LaunchTarget="[LocalAppDataFolder]\Programs\BailuPet\BailuPet.exe" />
+      <bal:WixStandardBootstrapperApplication LicenseFile="$(var.License)" LocalizationFile="$(var.SetupLoc)" SuppressOptionsUI="no" ShowVersion="yes" ShowFilesInUse="yes" LaunchTarget="[InstallFolder]\BailuPet.exe" LaunchWorkingFolder="[InstallFolder]" />
     </BootstrapperApplicationRef>
     <bal:Condition Message="白露桌宠需要 Windows 10 或 Windows 11（x64）。">VersionNT64 &gt;= v10.0</bal:Condition>
+    <Variable Name="InstallFolder" Type="string" Value="[LocalAppDataFolder]Programs\BailuPet" bal:Overridable="yes" />
+    <!-- A missing RegistrySearch value clears its variable. Preserve the first-install default and user choice. -->
+    <util:RegistrySearch Id="CheckSavedFolder" Root="HKCU" Key="Software\BailuPet\Installer" Value="InstallFolder" Variable="HasSavedFolder" Result="exists" Win64="yes" />
+    <util:RegistrySearch After="CheckSavedFolder" Condition="HasSavedFolder" Root="HKCU" Key="Software\BailuPet\Installer" Value="InstallFolder" Variable="InstallFolder" Result="value" Win64="yes" />
     <util:RegistrySearch Root="HKLM" Key="SOFTWARE\Microsoft\NET Framework Setup\NDP\v4\Full" Value="Release" Variable="InstalledNetFx" Result="value" Win64="yes" />
     <Chain>
       <!-- Digitally signed Microsoft redistributable, pinned at build time and embedded for offline installs. -->
@@ -16,7 +20,11 @@
         <ExitCode Value="1641" Behavior="forceReboot" />
       </ExePackage>
       <!-- Expose the MSI, not the hidden wrapper, for uninstall and normal OTA servicing. -->
-      <MsiPackage Id="BailuMsi" SourceFile="$(var.AppMsi)" Compressed="yes" Visible="yes" Vital="yes" />
+      <MsiPackage Id="BailuMsi" SourceFile="$(var.AppMsi)" Compressed="yes" Visible="yes" Vital="yes">
+        <MsiProperty Name="INSTALLFOLDER" Value="[InstallFolder]" />
+        <!-- Keep file progress messages so a cancel request reaches Windows Installer promptly. -->
+        <MsiProperty Name="MSIFASTINSTALL" Value="0" />
+      </MsiPackage>
     </Chain>
   </Bundle>
 </Wix>

@@ -11,7 +11,7 @@ using System.Diagnostics;
 [assembly: System.Runtime.Versioning.TargetFramework(".NETFramework,Version=v4.8", FrameworkDisplayName=".NET Framework 4.8")]
 [assembly: AssemblyTitle("白露桌宠")]
 [assembly: AssemblyProduct("Bailu Desktop Pet")]
-[assembly: AssemblyCompany("Bailu Studio · Personal Edition")]
+[assembly: AssemblyCompany("BailuPet")]
 
 
 namespace Bailu {
@@ -30,17 +30,18 @@ namespace Bailu {
         public Profile Plan = new Profile {Base = Net.Official, Responses = true};
         public Profile Api = new Profile {Base = Net.Official, Responses = true};
         public Profile Gateway = new Profile();
-        // Keep the original persisted indices (0..2) stable across upgrades.
-        public Profile DeepSeek = new Profile {Base=Net.DeepSeek};
+        // Keep the old slot for rollback and explicit removal. It is never an API route.
+        public const int DeepSeekWeb=3;
+        public Profile DeepSeek = new Profile();
         public Profile Get(int id) {
-            switch(id){case 0:return Plan; case 1:return Api; case 2:return Gateway; case 3:return DeepSeek;}
+            switch(id){case 0:return Plan; case 1:return Api; case 2:return Gateway;
+                case DeepSeekWeb:throw new Notice("请直接在 DeepSeek 官方页面登录和聊天。");}
             throw new Notice("请选择有效的连接方式。");
         }
         public void Pin() {
             if (Active<0 || Active>3) Active=0;
             if(Chat==null)Chat=new Account(); if(Plan==null)Plan=new Profile(); if(Api==null)Api=new Profile(); if(Gateway==null)Gateway=new Profile();
             if(DeepSeek==null)DeepSeek=new Profile();
-            DeepSeek.Base=Net.DeepSeek;DeepSeek.Responses=false;
             Plan.Base=Api.Base=Net.Official; Plan.Responses=Api.Responses=true; Plan.Key="";
         }
     }

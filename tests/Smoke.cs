@@ -253,43 +253,43 @@ namespace Bailu {
                 CustomSkin.Reset();Check(CustomSkin.Restore()==null && File.Exists(tall) && File.Exists(zip),"removal clears cache, not original files");
             }finally{Looks.Current=old;Looks.Custom=null;CustomSkin.Reset();}
         }
-        sealed class FakeDeepSeek : HttpMessageHandler {
-            internal bool RejectBalance;
-            internal int Calls;
-            protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage r,CancellationToken ct){
-                Calls++;
-                if(r.RequestUri.Host!="api.deepseek.com" || r.RequestUri.Scheme!="https" || r.Headers.Authorization==null ||
-                   r.Headers.Authorization.Scheme!="Bearer" || r.Headers.Authorization.Parameter!="fixture-only-deepseek-key")
-                    throw new Exception("Invalid DeepSeek host or bearer credential");
-                string response;
-                if(r.Method==HttpMethod.Get && r.RequestUri.AbsolutePath=="/models")response="{\"data\":[{\"id\":\"fixture-model\",\"name\":\"Test text\",\"input_modalities\":[\"text\"],\"output_modalities\":[\"text\"]},{\"id\":\"image-only\",\"input_modalities\":[\"image\"]}]}";
-                else if(r.Method==HttpMethod.Post && r.RequestUri.AbsolutePath=="/chat/completions"){
-                    var json=Data.Parse(await r.Content.ReadAsStringAsync());var messages=json.Items("messages");
-                    if(json.Str("model")!="fixture-model" || messages.Length<2 || Data.Obj(messages[1]).Str("content")!="测试" ||
-                        !Data.Obj(messages[0]).Str("content").Contains("鲸鱼娘") || Data.Obj(json.Val("thinking")).Str("type")!="disabled")
-                        throw new Exception("DeepSeek chat sent invalid payload");
-                    response="{\"choices\":[{\"message\":{\"content\":\"已连接\",\"reasoning_content\":\"not shown\"}}]}";
-                }else throw new Exception("Unexpected DeepSeek method or path");
-                return new HttpResponseMessage(RejectBalance?(HttpStatusCode)402:HttpStatusCode.OK){Content=new StringContent(response,Encoding.UTF8,"application/json")};
-            }
-        }
         static async Task DeepSeekTests(){
-            string old=Looks.Current;Looks.Current=Looks.BasinId;
-            var stub=new FakeDeepSeek();using(var fixture=new HttpClient(stub)){
-                Net.Fixture=fixture;
+            var book=Store.Json.Deserialize<Book>("{\"Active\":2,\"Gateway\":{\"Key\":\"gateway-fixture\"}}");book.Pin();
+            Check(book.Active==2 && book.Get(2).Key=="gateway-fixture" && book.DeepSeek!=null,"older gateway profiles retain the provider index");
+            book.DeepSeek.Key="old-test-value";book.DeepSeek.Model="old-model";book.Active=Book.DeepSeekWeb;book.Pin();
+            Reject(()=>book.Get(3),"DeepSeek web profile cannot be used as an API endpoint");
+            try{await Net.Models(book,3,CancellationToken.None);throw new Exception("Unexpected DeepSeek API model list");}
+            catch(Notice){Check(true,"DeepSeek never requests an API model list");}
+            try{await Net.Reply(book,3,new List<Line>(),null,CancellationToken.None);throw new Exception("Unexpected DeepSeek API chat");}
+            catch(Notice){Check(true,"DeepSeek web chat does not submit legacy credentials");}
+            Check(DeepSeekPage.Trusted(DeepSeekPage.Home) && DeepSeekPage.Trusted("https://chat.deepseek.com/sign_in") &&
+                new[]{"http://chat.deepseek.com/","https://chat.deepseek.com:8080/","https://chat.deepseek.com.example.org/",
+                "https://test@chat.deepseek.com/","https://example.org/","file:///document.html",null}.All(x=>!DeepSeekPage.Trusted(x)),"web login is limited to the official HTTPS origin");
+        }
+        static void PackTests(string skin){
+            Reject(()=>CommunityArt.Save(Looks.BasinId,null,CancellationToken.None),"unknown cache type rejected");
+            Reject(()=>CommunityArt.Save(Looks.DragonId,new byte[0][],CancellationToken.None),"incomplete expression set rejected");
+            if(skin==null)return;
+            var host=Assembly.ReflectionOnlyLoadFrom(skin);
+            foreach(string id in new[]{Looks.DragonId,Looks.MaidId}){
+                bool dragon=id==Looks.DragonId;
+                var names=dragon?new[]{"stand","happy","shy","surprised","angry","sad_teary","sleepy_confused"}:
+                    new[]{"pet_stand","pet_face_happy","pet_face_shy","pet_face_surprised","pet_face_angry","pet_face_sad","pet_face_confused"};
+                var pack=names.Select(name=>{
+                    using(var stream=host.GetManifestResourceStream((dragon?"Bailu.original.":"Bailu.whale.maid.original.")+name+".png"))
+                    using(var ms=new MemoryStream()){stream.CopyTo(ms);return ms.ToArray();}
+                }).ToArray();
+                var output=Path.Combine(Store.Root,"art-"+id+".bin");
                 try{
-                    var book=Store.Json.Deserialize<Book>("{\"Active\":2,\"Gateway\":{\"Base\":\"https://fixture.invalid/v1\",\"Key\":\"gateway-credential\"}}");book.Pin();
-                    Check(book.Active==2 && book.Get(2).Key=="gateway-credential" && book.DeepSeek.Base==Net.DeepSeek,"old account files migrate with provider index intact");
-                    try{await Net.Models(book,3,CancellationToken.None);throw new Exception("Accepted blank DeepSeek key");}catch(Notice){Check(stub.Calls==0,"no DeepSeek request without API key");}
-                    book.Active=3;book.DeepSeek.Base="https://untrusted.invalid/v1";book.DeepSeek.Responses=true;book.DeepSeek.Key="fixture-only-deepseek-key";book.Api.Key="must-not-send-other-profile";
-                    var models=await Net.Models(book,3,CancellationToken.None);book.DeepSeek.Model=models.Single().Id;
-                    Check(book.DeepSeek.Base==Net.DeepSeek && !book.DeepSeek.Responses && models[0].Label.Contains("Test text"),"DeepSeek discovery uses official URL, separate key and available text models");
-                    var lines=new List<Line>{new Line("user","测试"),new Line("assistant","上一条"),new Line("user","再问一次")};
-                    var result=await Net.Reply(book,3,lines,null,CancellationToken.None);
-                    Check(result=="已连接" && stub.Calls==2,"DeepSeek uses Chat Completions and shows only the answer");
-                    stub.RejectBalance=true;
-                    try{await Net.Models(book,3,CancellationToken.None);throw new Exception("Accepted a 402 response");}catch(Notice e){Check(e.Message.Contains("余额不足"),"DeepSeek 402 prompts for API balance");}
-                }finally{Net.Fixture=null;Looks.Current=old;}
+                    CommunityArt.Save(id,pack,CancellationToken.None);
+                    var stored=CommunityArt.Read(id);
+                    Check(stored!=null && stored.Length==7 && Enumerable.Range(0,7).All(i=>stored[i].SequenceEqual(pack[i])),id+": public art survives a verified cache reload");
+                    pack[6][32]^=1;
+                    Reject(()=>CommunityArt.Save(id,pack,CancellationToken.None),id+": a corrupt final expression cannot replace the cache");
+                    try{CommunityArt.Save(id,pack,new CancellationToken(true));throw new Exception("Cancellation ignored");}catch(OperationCanceledException){}
+                    Check(CommunityArt.Read(id)[6].SequenceEqual(stored[6]),id+": cancelled downloads preserve the last good pack");
+                    File.WriteAllBytes(output,new byte[]{1,2,3});Check(CommunityArt.Read(id)==null,id+": damaged cache falls back to a new download");
+                }finally{if(File.Exists(output))File.Delete(output);}
             }
         }
         static bool In(Rect outer,Rect inner){return inner.Left>=outer.Left && inner.Top>=outer.Top && inner.Right<=outer.Right && inner.Bottom<=outer.Bottom;}
@@ -467,6 +467,7 @@ namespace Bailu {
         }
         static void PanelTests(bool preview){
             var app=new Application{ShutdownMode=ShutdownMode.OnExplicitShutdown};
+            Store.SaveBook(new Book());
             var pet=new Pet();pet.SetActivityInterval(Rhythm.DefaultPause);var panel=new Panel(pet);
             var frame=(FrameworkElement)panel.Content;
             var size=new Size(610,650);bool pass=true;
@@ -480,6 +481,11 @@ namespace Bailu {
             }
             Check(pass,"all four WPF pages can build and lay out");
             panel.Select(3);var flags=BindingFlags.Instance|BindingFlags.NonPublic;
+            Func<string,object> field=name=>typeof(Panel).GetField(name,flags).GetValue(panel);
+            var cards=(System.Windows.Controls.Primitives.UniformGrid)field("choices");
+            var names=cards.Children.Cast<Button>().Select(b=>System.Windows.Automation.AutomationProperties.GetName(b)).ToList();
+            Check(names.Count>=2 && names[0].StartsWith("小龙女 · 白露") && names[1].StartsWith("大肥鱼 · 女仆装") &&
+                (Skin.Embedded || names.Take(2).All(n=>n.Contains("首次下载"))),"dragon and maid are the first two choices, including in the public build");
             var click=(ComboBox)typeof(Panel).GetField("doubleClickAction",flags).GetValue(panel);
             Check(click.Items.Count==3 && click.SelectedIndex==0,"three visible double-click options; initial selection is internal chat");
             click.SelectedIndex=1;
@@ -495,8 +501,21 @@ namespace Bailu {
             var backend=(ComboBox)typeof(Panel).GetField("backend",flags).GetValue(panel);backend.SelectedIndex=3;
             var section=(WrapPanel)typeof(Panel).GetField("deepSeekFields",flags).GetValue(panel);
             var gateway=(StackPanel)typeof(Panel).GetField("gatewayFields",flags).GetValue(panel);
-            Check(section.Visibility==Visibility.Visible && gateway.Visibility==Visibility.Collapsed,"DeepSeek has independent login link and no editable gateway address");
+            Check(section.Visibility==Visibility.Visible && gateway.Visibility==Visibility.Collapsed &&
+                ((StackPanel)field("keyFields")).Visibility==Visibility.Collapsed && ((StackPanel)field("modelFields")).Visibility==Visibility.Collapsed &&
+                ((PasswordBox)field("keyField")).Password.Length==0,"DeepSeek offers web login without gateway, key or model fields");
             if(preview){frame.Measure(size);frame.Arrange(new Rect(new Point(0,0),size));frame.UpdateLayout();var vis=new RenderTargetBitmap(610,650,96,96,PixelFormats.Pbgra32);vis.Render(frame);Dragon.Save(Path.Combine(Store.Root,"poses","panel-deepseek.png"),vis);}
+            panel.Select(0);
+            Check(field("deepPage")!=null && ((ContentControl)field("host")).Content==field("deepPage") && Store.Load<Book>("account.bin",true).Active==3,"web chat replaces composer; choice saved");
+            if(Environment.GetEnvironmentVariable("BAILU_WEB_SMOKE")=="1"){
+                panel.Show();
+                for(int i=0;i<300 && !panel.WebLoaded;i++)UiWait(100);
+                var view=(Microsoft.Web.WebView2.Wpf.WebView2)field("webView");
+                Check(panel.WebLoaded && view!=null && DeepSeekPage.Trusted(view.Source.AbsoluteUri),"official website opened in isolated WebView2: "+((TextBlock)field("webInfo")).Text);
+                panel.Hide();
+            }
+            panel.Select(1);backend.SelectedIndex=0;panel.Select(0);
+            Check(field("deepPage")==null && field("webView")==null && field("composer")!=null,"native composer returns after switching providers");
             if(Environment.GetEnvironmentVariable("BAILU_DISPLAY_SMOKE")=="1"){pet.Panel=panel;try{NativeDesktopTests(pet,panel);}finally{pet.Shutdown();UiWait(60);}}else panel.Stop();
         }
         [STAThread] public static int Main(string[] args){
@@ -506,7 +525,7 @@ namespace Bailu {
                 UpdateTests(args[0],args.Length>2?args[2]:null);
                 string skin=args.Length>1?args[1]:null;
                 PoseTests(skin);WhaleTests(skin!=null);CustomTests();DeepSeekTests().GetAwaiter().GetResult();
-                PanelTests(Preview);
+                PackTests(skin);PanelTests(Preview);
                 return 0;
             }catch(Exception ex){Console.Error.WriteLine(ex.ToString());return 1;}
         }

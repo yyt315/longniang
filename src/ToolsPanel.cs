@@ -19,7 +19,6 @@ namespace Bailu {
         CheckBox tone;
         System.Windows.Controls.Primitives.UniformGrid choices;
         Button removeCustom;
-        WrapPanel fetchWhale;
         Package staged;
         FrameworkElement BuildUpdate(){
             var wrap=Form();Heading(wrap,"版本更新","检查你指定的 GitHub 仓库 · 只读取正式 Release。");
@@ -85,7 +84,7 @@ namespace Bailu {
             activityInterval.ValueChanged+=(sender,e)=>{pet.SetActivityInterval((int)Math.Round(e.NewValue));activityIntervalValue.Text=Rhythm.Label(pet.ActivityInterval);};
             roam.Checked+=(sender,e)=>pet.SetRoam(true);roam.Unchecked+=(sender,e)=>pet.SetRoam(false);
 
-            var s=new StackPanel();var skin=Box(s);skin.Margin=new Thickness(0,0,0,10);wrap.Children.Insert(3,skin);
+            var s=new StackPanel();var skin=Box(s);skin.Margin=new Thickness(0,0,0,10);wrap.Children.Insert(2,skin);
             s.Children.Add(T("桌宠形象",15,Ink,true));
             choices=new System.Windows.Controls.Primitives.UniformGrid{Columns=3,Margin=new Thickness(0,8,-6,0)};s.Children.Add(choices);
             skinState=T("",12,Dim,false,new Thickness(0,7,0,0));s.Children.Add(skinState);
@@ -95,13 +94,11 @@ namespace Bailu {
             s.Children.Add(Row(Op("导入形象…",ImportCustom,true),Op("恢复默认",()=>SelectLook(Looks.Default)),removeCustom,StopButton()));
             s.Children.Add(T("支持 PNG、JPG 单图或 ZIP 动作包。自定义形象仅保存在这台电脑。",12,Dim));
             if(!Skin.Embedded){
-                s.Children.Add(Row(Op("获取小龙女立绘",DownloadSkin),Op("载入原版 ZIP…",ImportSkin)));
-                fetchWhale=Row(Op("载入女仆装",()=>DownloadWhale(Looks.MaidId)),Op("载入饭盆头",()=>DownloadWhale(Looks.BasinId)));
-                s.Children.Add(fetchWhale);
-                s.Children.Add(T("公开版不附原画。手动载入的原版立绘仅在本次运行可用；自己的图片可用「导入形象」长期保留。",12,Dim));
+                s.Children.Add(T("小龙女和女仆装首次选用时从原项目获取，之后可离线使用。仅限个人非商业使用。",12,Dim,false,new Thickness(0,8,0,0)));
+                s.Children.Add(Row(Op("导入小龙女 ZIP…",ImportSkin),Op("临时载入饭盆头",()=>DownloadWhale(Looks.BasinId))));
             }
             SkinHint();
-            wrap.Children.Add(T("小龙女和大肥鱼的立绘来自项目二，仅限个人非商业使用。",12,Dim,false,new Thickness(1,12,0,0)));
+            wrap.Children.Add(T("小龙女和大肥鱼的立绘来自「白饭鱼 & 小龙女」，仅限个人非商业使用。",12,Dim,false,new Thickness(1,12,0,0)));
             wrap.Children.Add(Row(Button("查看原项目美术许可 ↗",()=>Link(Skin.LicenseUrl))));
             return Scroll(wrap);
         }
@@ -110,7 +107,17 @@ namespace Bailu {
         void SkinHint(){
             choices.Children.Clear();
             foreach(var key in Looks.All){
-                var id=key;if(!Looks.Available(id))continue;
+                var id=key;
+                if(!Looks.Available(id)){
+                    if(!CommunityArt.Offered(id))continue;
+                    var get=Button(Looks.Label(id),()=>GetCommunityArt(id));
+                    get.Margin=new Thickness(0,0,6,6);get.Padding=new Thickness(2,6,2,6);
+                    var card=new StackPanel{HorizontalAlignment=HorizontalAlignment.Center};
+                    var mark=T("↓",28,Accent,true);mark.TextAlignment=TextAlignment.Center;card.Children.Add(mark);
+                    var caption=T("首次下载",12,Dim,false,new Thickness(0,0,0,13));caption.TextAlignment=TextAlignment.Center;card.Children.Add(caption);
+                    card.Children.Add(T(Looks.Label(id),12,Deep,true));get.Content=card;
+                    AutomationProperties.SetName(get,Looks.Label(id)+" · 首次下载");choices.Children.Add(get);continue;
+                }
                 bool active=Looks.Current==id;
                 var button=Button(Looks.Label(id),()=>SelectLook(id));button.Margin=new Thickness(0,0,6,6);button.Padding=new Thickness(2,6,2,6);
                 var content=new StackPanel{HorizontalAlignment=HorizontalAlignment.Center};
@@ -120,7 +127,6 @@ namespace Bailu {
                 if(active){button.Background=Frost;button.BorderBrush=Accent;}
                 AutomationProperties.SetName(button,Looks.Label(id)+(active?" · 已选":""));choices.Children.Add(button);
             }
-            if(fetchWhale!=null)fetchWhale.Visibility=Whale.HasHD(Looks.MaidId) && Whale.HasHD(Looks.BasinId)?Visibility.Collapsed:Visibility.Visible;
             tone.Visibility=Looks.Current==Looks.DragonId?Visibility.Visible:Visibility.Collapsed;
             removeCustom.Visibility=Looks.Custom!=null?Visibility.Visible:Visibility.Collapsed;
             var custom=Looks.Custom;
@@ -144,19 +150,26 @@ namespace Bailu {
             if(MessageBox.Show(this,"只移除桌宠保存的自定义副本，不删除你选择的源文件。继续吗？","移除形象",MessageBoxButton.YesNo,MessageBoxImage.Question,MessageBoxResult.No)!=MessageBoxResult.Yes)return;
             try{CustomSkin.Reset();Looks.Custom=null;SelectLook(Looks.Valid(Looks.Current));}catch(Exception ex){Say(skinState,Net.Error(ex),ErrorInk);}
         }
-        void ApplySkin(byte[][] files){Skin.Use(files);SelectLook(Looks.DragonId);}
+        internal async void GetCommunityArt(string id){
+            if(!CommunityArt.Offered(id) || busy!=null)return;
+            if(Looks.Available(id)){SelectLook(id);return;}
+            if(MessageBox.Show(this,"从原作者的 GitHub 项目获取「"+Looks.Label(id)+"」的七张立绘？\n\n仅限个人非商业使用。校验后会为当前 Windows 用户加密保存，重启和离线时都能使用。","下载并使用形象",MessageBoxButton.YesNo,MessageBoxImage.Information,MessageBoxResult.No)!=MessageBoxResult.Yes)return;
+            await Run(skinState,"正在下载并校验「"+Looks.Label(id)+"」…",async ct=>{
+                var pics=await (id==Looks.DragonId?Skin.Download(ct):Whale.Download(id,ct));
+                await Task.Run(()=>CommunityArt.Save(id,pics,ct),ct);
+                if(closing)return;
+                if(id==Looks.DragonId)Skin.Use(pics);else Whale.Use(id,pics);
+                SelectLook(id);
+            },150000);
+        }
         async void DownloadWhale(string id){
             if(Whale.Has(id)){SelectLook(id);return;}
             if(MessageBox.Show(this,"从原项目载入「"+Looks.Label(id)+"」的七张透明立绘？仅供本次运行、个人非商业使用。","大肥鱼外观",MessageBoxButton.YesNo,MessageBoxImage.Information,MessageBoxResult.No)!=MessageBoxResult.Yes)return;
             await Run(skinState,"正在载入并校验鲸鱼娘立绘…",async ct=>{var pics=await Whale.Download(id,ct);Whale.Use(id,pics);SelectLook(id);});
         }
-        async void DownloadSkin(){
-            if(MessageBox.Show(this,"将直接从原项目下载透明立绘。请仅作个人非商业使用。继续吗？","小龙女外观",MessageBoxButton.YesNo,MessageBoxImage.Information)!=MessageBoxResult.Yes)return;
-            await Run(skinState,"正在下载并校验七张立绘…",async ct=>ApplySkin(await Skin.Download(ct)));
-        }
         void ImportSkin(){
             var dialog=new OpenFileDialog{Filter="原版皮肤 ZIP (*.zip)|*.zip",Title="选择 reference-skin.zip",CheckFileExists=true};if(dialog.ShowDialog(this)!=true)return;
-            try{ApplySkin(Skin.Import(dialog.FileName));}catch(Exception ex){Say(skinState,Net.Error(ex),ErrorInk);}
+            try{var pics=Skin.Import(dialog.FileName);CommunityArt.Save(Looks.DragonId,pics,System.Threading.CancellationToken.None);Skin.Use(pics);SelectLook(Looks.DragonId);}catch(Exception ex){Say(skinState,Net.Error(ex),ErrorInk);}
         }
     }
 }

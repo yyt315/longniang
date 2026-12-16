@@ -5,6 +5,7 @@ param(
     [string]$WixDir,
     [string]$PersonalHost,
     [string]$NetFx48Path,
+    [string]$WebViewPackage,
     [switch]$Public,
     [switch]$Bundle,
     [switch]$RunTests
@@ -65,6 +66,8 @@ if(!$WixDir){
     }
 }
 $src=Join-Path $PSScriptRoot 'src'
+& (Join-Path $PSScriptRoot 'installer\WebView.ps1') -Build $Build -Package $WebViewPackage
+$refs+=@("/r:$Build\Microsoft.Web.WebView2.Core.dll","/r:$Build\Microsoft.Web.WebView2.Wpf.dll")
 $assembly=Join-Path $Build 'Version.g.cs'
 @"
 using System.Reflection;
@@ -96,10 +99,12 @@ $edition=if($personal){'-personal'}else{''}
 $msi=Join-Path $Out "Bailu-$Version$edition-x64.msi"
 $wixobj=Join-Path $Build "Bailu$edition.wixobj"
 $installer=Join-Path $PSScriptRoot 'installer'
-$candle=@('-nologo','-arch','x64','-ext','WixNetFxExtension',"-dVersion=$Version","-dExe=$Exe","-dCore=$core","-dIcon=$Icon","-dLicense=$installer\Install.rtf")
+$license=Join-Path $Build 'Install.rtf'
+& (Join-Path $installer 'Terms.ps1') -Output $license
+$candle=@('-nologo','-arch','x64','-ext','WixUtilExtension',"-dVersion=$Version","-dExe=$Exe","-dCore=$core","-dIcon=$Icon","-dLicense=$license","-dBuild=$Build","-dPersonal=$personal")
 & (Join-Path $WixDir 'candle.exe') @candle -out $wixobj (Join-Path $installer 'Bailu.wxs')
 if($LASTEXITCODE){throw "WiX compile failed: $LASTEXITCODE"}
-& (Join-Path $WixDir 'light.exe') -nologo -ext WixUIExtension -ext WixNetFxExtension -cultures:zh-cn -sice:ICE38 -sice:ICE64 -sice:ICE91 -spdb -out $msi $wixobj
+& (Join-Path $WixDir 'light.exe') -nologo -ext WixUIExtension -ext WixUtilExtension -cultures:zh-cn -sice:ICE38 -sice:ICE64 -sice:ICE91 -spdb -out $msi $wixobj
 if($LASTEXITCODE){throw "MSI link/validation failed: $LASTEXITCODE"}
 if($RunTests){
     $smoke=Join-Path $Build 'Smoke.exe';$suite=Join-Path $PSScriptRoot 'tests\Smoke.cs'

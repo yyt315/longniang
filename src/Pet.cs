@@ -213,6 +213,7 @@ namespace Bailu {
             var looks=new Forms.ToolStripMenuItem("换个形象");items.Add(looks);
             foreach(string key in Looks.All){
                 string id=key;if(Looks.Available(id))Add(looks.DropDownItems,Looks.Label(id),()=>Choose(id),Looks.Current==id);
+                else if(CommunityArt.Offered(id))Add(looks.DropDownItems,Looks.Label(id)+" · 首次下载…",()=>{ShowPanel(3);Panel.GetCommunityArt(id);});
             }
             Add(looks.DropDownItems,"管理与导入…",()=>ShowPanel(3));
             var size=new Forms.ToolStripMenuItem("桌宠大小");items.Add(size);

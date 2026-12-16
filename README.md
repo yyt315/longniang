@@ -4,7 +4,8 @@
 
 ## 安装与操作
 
-- **安装**：Windows 10/11 x64，双击 `Bailu-版本-Setup-x64.exe`。它内嵌微软官方 .NET Framework 4.8 离线安装组件；缺少时自动安装（可能需要管理员授权和重启），已有 4.8 / 4.8.1 就跳过。仅在已具备运行时的电脑上才直接用 MSI。覆盖安装前先从托盘退出白露；安装包未签名，Windows 可能提示未知发布者。
+- **安装**：Windows 10/11 x64，双击 `Bailu-版本-Setup-x64.exe`，阅读中文条款，点「安装位置」选择有写入权限的文件夹，再点「安装」。安装包内含微软 .NET Framework 4.8 离线安装组件；缺少时自动安装（可能需要管理员授权和重启），已有 4.8 / 4.8.1 就跳过。仅在已具备运行时的电脑上才直接用 MSI。安装包未签名，Windows 可能提示未知发布者。
+- **升级与取消**：覆盖安装前右键托盘 →「退出白露」，只关闭聊天窗口不会退出程序。检测到白露正在运行时，安装程序会停止升级，不会强行关闭旧版。升级公开版或通过 OTA 更新请沿用原目录；要迁移个人版，请使用完整个人版 Setup。安装中点「取消」并确认后，请等待当前步骤结束并回滚；已安装的共享 .NET 组件不会被移除。
 - 按住拖动换位置；单击切表情或唤醒；右键打开动作菜单。托盘左键始终打开或唤起白露聊天主界面，不会移动桌宠。右键可主动让桌宠散步、躲藏、趴任务栏或趴本程序的聊天输入框。
 - **双击桌宠**：右键 →「外观与活动」→「双击桌宠」，可选「打开桌宠内聊天」（默认）、「打开本机 ChatGPT 客户端」或「打开本机 DeepSeek 客户端」。选择立即保存，之后可改，不再逐次询问。外部客户端需要在每台电脑选一次已安装的应用或 `.exe`，不能选择网站链接。找不到、未配置或启动失败时回设置页，不跳网页、不更改聊天连接或迁移登录态。
 - **自动活动间隔**：右键 →「外观与活动」→「自动活动间隔」，从 30 秒到 15 分钟，每格 15 秒，默认 **240 秒（4 分钟）**。改动自动保存，当前休息计时按新值重来，不会打断正在执行的动作。也可以关闭「自动溜达和躲藏」，右键菜单另有「闲时打盹」开关。
@@ -15,7 +16,7 @@
 
 **个人版**可离线切换「小龙女 · 白露」「大肥鱼 · 女仆装」「大肥鱼 · 饭盆头」，每套有七种表情及交替抬脚、趴靠动作。内嵌保留未改的透明 PNG 及高清衍生图：白露 2304 × 2880、女仆装 2263 × 2880、饭盆头 2381 × 2880。高清立绘来自超分和透明边缘处理，并非原生以此分辨率绘制。白露可单独淡化龙翼、尾巴和服饰的紫色，眼睛保持原色。
 
-**GitHub 公开版**默认显示原创云朵，不在 MSI 或仓库中重发社区立绘。个人可在「外观与活动」按需从上游载入其原始分辨率版本；此次载入只保留在运行内存中。开发和素材限制见 [素材说明](assets/README.md)。
+**GitHub 公开版**也可使用「小龙女 · 白露」和「大肥鱼 · 女仆装」。首次运行默认是云朵，右键 →「换个形象」或「外观与活动」，点选要用的角色并确认下载。每套仅需联网获取一次：程序从原项目下载七张原分辨率表情图，逐张校验后加密保存在当前 Windows 用户的本机目录。重启后可以离线切换，无需手动导入图片。换电脑或换 Windows 用户需重新获取。饭盆头在公开版仅供临时载入。仓库和公开安装包不包含这些立绘，详见[素材说明](assets/README.md)。
 
 **两版均可导入自己的形象**：右键 →「外观与活动」→「导入形象…」，支持透明 PNG、JPG 或 ZIP 动作包。单图保留原比例，自动使用轻跳步、呼吸和通用趴姿；ZIP 优先使用自带帧。导入形象与选择会在重启后保留。点「恢复默认」不会丢失导入；「移除导入」只删本机副本，不删原文件。每次只记住一套自定义形象。
 
@@ -32,16 +33,18 @@ ZIP 可只放一张图；多图用以下文件名（也可把文件放在子目�
 
 ## 账号与聊天
 
-右键 →「账号与连接」：选四种方式之一，设置自己的凭据，获取或手填模型，然后点「测试连接」。收到模型的实际文字回复才算成功。
+右键 →「账号与连接」选择服务。DeepSeek 使用内嵌官网；其余三种方式使用白露的聊天输入框，可获取或手填模型并「测试连接」。
 
 | 连接方式 | 如何设置 |
 | --- | --- |
-| **DeepSeek API** | 点「登录 DeepSeek / 获取 API Key」，在 [DeepSeek 开放平台](https://platform.deepseek.com/api_keys) 登录并创建密钥；回程序粘贴，点「获取模型」和「测试连接」。固定连接 `api.deepseek.com`，使用 Chat Completions。它不是 DeepSeek 网页登录态或订阅；桌宠不接收平台密码、验证码或 Cookie。API 用量由开放平台单独计费。 |
+| **DeepSeek 账号登录** | 点「登录并聊天」，在嵌入的 [DeepSeek 官网](https://chat.deepseek.com/) 登录并对话，不需要 API Key。手机号、验证码等登录方式以官网实际提供为准。切换账号或退出请使用官网菜单。 |
 | **ChatGPT 套餐** | 点「使用 ChatGPT 继续」，在 OpenAI 官方页面登录和授权，再获取可用模型。未获授权的账号、地区或工作区可改用 API 或网关。 |
 | **OpenAI API** | 填该平台的 API 项目密钥，选模型，走 Responses 接口。不与 ChatGPT 套餐共用用量。 |
 | **自定义网关** | 填 OpenAI 兼容 Base URL、对应 Bearer Token/API Key 和模型。默认 Chat Completions，可切 Responses。远端仅支持 HTTPS；本机回环地址可用 HTTP 和空密钥。 |
 
-各连接的密钥分别保存，官方接口地址不可编辑，不通过重定向传递密钥。凭据由 Windows 当前用户 DPAPI 加密存放在 `%LOCALAPPDATA%\BailuPet\account.bin`。对话不落盘；聊天文本只发送给当前选中的服务。切换账号或服务清空上下文，测试可能消耗用量。移除本机 DeepSeek 密钥不会撤销平台上的密钥。
+**DeepSeek 网页模式**：账号和对话由官网处理，不套用白露的角色提示。WebView2 将独立的网页登录状态保存在 `%LOCALAPPDATA%\BailuPet\DeepSeekWeb`，不与系统浏览器共享。白露不读取密码、验证码或 Cookie，不把登录状态转换成接口密钥。缺少 WebView2 运行时时可按提示安装，或点「浏览器打开」。旧版 DeepSeek 密钥不再用于该连接，可点「清除旧版密钥」移除本机副本；这不会撤销平台上的密钥。
+
+**白露原生聊天**：各连接的凭据由 Windows 当前用户 DPAPI 加密存放在 `%LOCALAPPDATA%\BailuPet\account.bin`，不通过重定向传递密钥。白露不将原生聊天记录写入磁盘；消息只发送给当前选中的服务。切换账号或服务清空原生聊天上下文，测试可能消耗用量。
 
 ## 更新与卸载
 
@@ -49,6 +52,8 @@ ZIP 可只放一张图；多图用以下文件名（也可把文件放在子目�
 
 ## 构建和发布
 
-`./build.ps1 -Public -RunTests -Bundle` 在 `dist/` 生成公开 MSI 和带 .NET Framework 的离线 Setup。构建机首次制作 Setup 时需要下载并校验微软运行时；本地已有核验过的文件可用 `-NetFx48Path` 指定。脚本使用 Windows x64 的 C# 编译器和固定校验的 WiX 3.14.1，也可用 `-WixDir` 指向已解压的 WiX。个人版可使用本机不纳入 Git 的 `assets/original-skin/`，或由 `-PersonalHost` 指定已验证的 v1.2.0 个人宿主。推送匹配 `VERSION` 的 `vX.Y.Z` 标签由 GitHub Actions 生成正式 Release；附件包括 `Bailu-X.Y.Z-Setup-x64.exe`（首次安装）和 `Bailu-X.Y.Z-x64.msi`（应用内更新）。**不要上传个人安装包、私人素材文件或账号缓存。** 安装包不携带本机偏好及账号。换电脑需重新登录或设置密钥，外部客户端也需在该电脑安装。
+`./build.ps1 -Public -RunTests -Bundle` 在 `dist/` 生成公开 MSI 和带 .NET Framework 的离线 Setup。构建使用 Windows x64 的 C# 编译器、WiX 3.14.1 和 WebView2 SDK。脚本对下载的依赖做 SHA-256 校验；可用 `-NetFx48Path` 指定本机 .NET 离线安装包，`-WebViewPackage` 指定对应的 WebView2 SDK `.nupkg`，`-WixDir` 指向已解压的 WiX。个人版可使用本机不纳入 Git 的 `assets/original-skin/`，或由 `-PersonalHost` 指定已验证的 v1.2.0 个人宿主。
 
-来源：[Codex 白龙桌宠](https://github.com/Wunsch2048/codex-bailong-desktop-pet)（桌面交互灵感）、[白饭鱼 & 小龙女](https://github.com/3108944309zpc-ctrl/baifanyu-xiaolongnv)（角色参考及个人版素材）、[DeepSeek API 文档](https://api-docs.deepseek.com/zh-cn/)（开放平台接入）、[OpenAI 本地开源应用授权](https://developers.openai.com/siwc/token-sharing-open-source)。
+推送匹配 `VERSION` 的 `vX.Y.Z` 标签由 GitHub Actions 生成正式 Release；附件包括 `Bailu-X.Y.Z-Setup-x64.exe`（首次安装）和 `Bailu-X.Y.Z-x64.msi`（应用内更新）。**不要上传个人安装包、私人素材文件或账号缓存。** 安装包不携带本机偏好及账号。换电脑需重新登录或设置密钥，外部客户端也需在该电脑安装。
+
+来源：[Codex 白龙桌宠](https://github.com/Wunsch2048/codex-bailong-desktop-pet)（桌面交互灵感）、[白饭鱼 & 小龙女](https://github.com/3108944309zpc-ctrl/baifanyu-xiaolongnv)（角色参考及个人版素材）、[DeepSeek 官方聊天页](https://chat.deepseek.com/)、[OpenAI 本地开源应用授权](https://developers.openai.com/siwc/token-sharing-open-source)。

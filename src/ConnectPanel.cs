@@ -15,16 +15,24 @@ namespace Bailu {
         TextBox baseField;
         CheckBox responses;
         TextBlock connectionState,credentialsHint;
-        StackPanel planFields,keyFields,gatewayFields;
+        StackPanel planFields,keyFields,gatewayFields,modelFields;
+        TextBlock apiNotice;
+        Button removeLegacyKey;
         WrapPanel deepSeekFields;
         bool populating;
         readonly List<ModelChoice>[] catalogs=new List<ModelChoice>[Services.Length];
-        static readonly string[] Services={"ChatGPT 套餐","OpenAI API","自定义网关","DeepSeek API"};
+        static readonly string[] Services={"ChatGPT 套餐","OpenAI API","自定义网关","DeepSeek 账号登录"};
         FrameworkElement BuildConnect(){
             var layout=Form();Heading(layout,"连接模型","四种连接分别保存。选择服务不会改变桌宠形象。");
             var surface=new StackPanel();layout.Children.Add(Box(surface));
             backend=new ComboBox{MinHeight=35,ItemsSource=Services,SelectedIndex=book.Active,Padding=new Thickness(8,4,8,4)};
-            backend.SelectionChanged+=(s,e)=>{if(!populating && backend.SelectedIndex>=0){TryFields();ResetChat();book.Active=backend.SelectedIndex;try{Store.SaveBook(book);}catch{}PopulateConnection();RefreshChat();}};
+            backend.SelectionChanged+=(s,e)=>{
+                if(populating || backend.SelectedIndex<0)return;
+                TryFields();ResetChat();book.Active=backend.SelectedIndex;
+                if(book.Active!=Book.DeepSeekWeb)ReleaseDeepSeek();
+                PopulateConnection();RefreshChat();
+                try{Store.SaveBook(book);}catch(Exception ex){Say(connectionState,Net.Error(ex),ErrorInk);}
+            };
             Labeled(surface,"连接方式",backend);
             credentialsHint=T("",12,Dim,false,new Thickness(0,9,0,0));surface.Children.Add(credentialsHint);
             planFields=new StackPanel();surface.Children.Add(planFields);
@@ -35,13 +43,15 @@ namespace Bailu {
             responses=new CheckBox{Content="用 Responses 接口（不选则用 Chat Completions）",Foreground=Ink,Margin=new Thickness(0,8,0,4)};gatewayFields.Children.Add(responses);
             keyField=new PasswordBox{MinHeight=35,Padding=new Thickness(9,6,9,6),Foreground=Ink,Background=Paper,BorderBrush=Divider,BorderThickness=new Thickness(1),MaxLength=4096};
             Labeled(keyFields,"API Key / 网关 Bearer Token",keyField);
-            deepSeekFields=Row(Button("登录 DeepSeek / 获取 API Key ↗",()=>Link("https://platform.deepseek.com/api_keys")),Op("移除本机密钥",ForgetDeepSeek));
-            keyFields.Children.Add(deepSeekFields);
+            removeLegacyKey=Op("清除旧版密钥",ForgetDeepSeek);
+            deepSeekFields=Row(Button("登录并聊天",()=>Select(0),true),Button("浏览器打开 ↗",()=>Link(DeepSeekPage.Home)),removeLegacyKey);
+            surface.Children.Add(deepSeekFields);
+            modelFields=new StackPanel();surface.Children.Add(modelFields);
             model=new ComboBox{IsEditable=true,MinHeight=35,Padding=new Thickness(8,4,8,4),IsTextSearchEnabled=false};
-            Labeled(surface,"模型（可手填 ID，或从列表中选）",model);
-            surface.Children.Add(Row(Op("获取模型",ReadModels),Op("保存连接",SaveConnection),Op("测试连接",TestConnection,true),StopButton()));
+            Labeled(modelFields,"模型（可手填 ID，或从列表中选）",model);
+            modelFields.Children.Add(Row(Op("获取模型",ReadModels),Op("保存连接",SaveConnection),Op("测试连接",TestConnection,true),StopButton()));
             connectionState=T("",12,Dim,false,new Thickness(0,5,0,0));surface.Children.Add(connectionState);
-            var info=T("测试会发送一条短消息，可能消耗套餐或 API 用量。凭据用 Windows 当前用户加密，仅保存在本机。ChatGPT 套餐不等同于 API 余额。",12,Dim,false,new Thickness(1,14,0,0));layout.Children.Add(info);
+            apiNotice=T("测试会发送一条短消息，可能消耗套餐或 API 用量。凭据用 Windows 当前用户加密，仅保存在本机。ChatGPT 套餐不等同于 API 余额。",12,Dim,false,new Thickness(1,14,0,0));layout.Children.Add(apiNotice);
             baseField.TextChanged+=(s,e)=>{if(!populating && book.Active==2 && keyField.Password.Length>0){
                 string address="";try{address=Net.Base(baseField.Text);}catch(Notice){}
                 if(address!=book.Gateway.Base)keyField.Clear();
@@ -51,11 +61,15 @@ namespace Bailu {
         }
         void PopulateConnection(){
             if(model==null)return;
-            populating=true;int i=book.Active;Profile p=book.Get(i);
-            backend.SelectedIndex=i;planFields.Visibility=i==0?Visibility.Visible:Visibility.Collapsed;keyFields.Visibility=i==0?Visibility.Collapsed:Visibility.Visible;gatewayFields.Visibility=i==2?Visibility.Visible:Visibility.Collapsed;
-            deepSeekFields.Visibility=i==3?Visibility.Visible:Visibility.Collapsed;
-            baseField.Text=book.Gateway.Base;keyField.Password=i==0?"":p.Key;responses.IsChecked=book.Gateway.Responses;
-            SetModelList(i,p.Model); Say(connectionState,"");populating=false;AccountHint();
+            populating=true;int i=book.Active;bool web=i==Book.DeepSeekWeb;
+            backend.SelectedIndex=i;planFields.Visibility=i==0?Visibility.Visible:Visibility.Collapsed;
+            keyFields.Visibility=i==1 || i==2?Visibility.Visible:Visibility.Collapsed;
+            gatewayFields.Visibility=i==2?Visibility.Visible:Visibility.Collapsed;
+            deepSeekFields.Visibility=web?Visibility.Visible:Visibility.Collapsed;
+            removeLegacyKey.Visibility=String.IsNullOrEmpty(book.DeepSeek.Key)?Visibility.Collapsed:Visibility.Visible;
+            modelFields.Visibility=apiNotice.Visibility=web?Visibility.Collapsed:Visibility.Visible;
+            baseField.Text=book.Gateway.Base;keyField.Password=web || i==0?"":book.Get(i).Key;responses.IsChecked=book.Gateway.Responses;
+            SetModelList(i,web?"":book.Get(i).Model); Say(connectionState,"");populating=false;AccountHint();
         }
         void SetModelList(int id,string selected){
             model.ItemsSource=catalogs[id];model.DisplayMemberPath="Label";
@@ -64,7 +78,7 @@ namespace Bailu {
         }
         void AccountHint(){if(credentialsHint==null)return;
             Say(credentialsHint,book.Active==0?(book.Chat.Access.Length==0?"尚未授权。在 OpenAI 官方页面完成登录，不在这里输入账号密码。":"已授权 · "+(book.Chat.Display.Length==0?"ChatGPT 账户":book.Chat.Display)):
-                book.Active==3?"在 DeepSeek 开放平台登录并创建 API Key。粘贴后点「获取模型」或「测试连接」。只连接 api.deepseek.com，API 单独计费。":
+                book.Active==Book.DeepSeekWeb?"在「聊天」里直接登录 DeepSeek 账号，无需 API 密钥。手机号、验证码等登录方式以官网实际显示为准。\n\n登录状态由独立的网页窗口保存，请在官网菜单退出或切换账号。对话按 DeepSeek 的设置保存，不会套用白露的角色提示。系统浏览器的登录状态与这里独立。":
                 book.Active==1?"服务地址固定为 api.openai.com。请使用 OpenAI API 项目密钥。":"仅支持 OpenAI 兼容接口。密钥会发给这里填写的地址；无认证的本机网关可以留空。");
         }
         void ForgetDeepSeek(){
@@ -74,9 +88,8 @@ namespace Bailu {
         }
         void TryFields(){try{ReadFields(false);}catch(Notice){}}
         void ReadFields(bool required){
-            if(model==null)return;
+            if(model==null || book.Active==Book.DeepSeekWeb)return;
             int i=book.Active;var p=book.Get(i);string endpoint=p.Base;
-            if(i==3 && required && String.IsNullOrWhiteSpace(keyField.Password))throw new Notice("请先填写 DeepSeek API Key。");
             if(i==2){string raw=baseField.Text.Trim();if(raw.Length>0||required)endpoint=Net.Base(raw);else endpoint="";}
             string m=model.Text.Trim();var item=model.SelectedItem as ModelChoice;if(item!=null && m==item.Label)m=item.Id;
             if(m.Length>180)throw new Notice("模型 ID 太长。");
@@ -103,7 +116,7 @@ namespace Bailu {
         }
         async Task LoadCatalog(int id,CancellationToken ct){
             var choices=await Net.Models(book,id,ct);catalogs[id]=choices;
-            var p=book.Get(id);if(p.Model.Length==0 || (id==3 && !choices.Any(x=>x.Id==p.Model)))p.Model=id==3?choices[0].Id:Net.Pick(choices);
+            var p=book.Get(id);if(p.Model.Length==0)p.Model=Net.Pick(choices);
             if(book.Active==id && model!=null)SetModelList(id,p.Model);Store.SaveBook(book);RefreshChat();
         }
         async void ReadModels(){await Run(connectionState,"正在读取该连接的模型列表…",async ct=>{ReadFields(true);await LoadCatalog(book.Active,ct);Say(connectionState,"已获取模型，可在下拉框中选择或手填 ID。",Success);});}

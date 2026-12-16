@@ -24,7 +24,7 @@ if(!$NetFx48Path){
 $NetFx48Path=(Resolve-Path -LiteralPath $NetFx48Path).ProviderPath
 if((Get-FileHash -LiteralPath $NetFx48Path -Algorithm SHA256).Hash -cne $expected){throw 'Microsoft .NET Framework installer SHA-256 mismatch.'}
 $wixobj=Join-Path $WorkDir 'Setup.wixobj'
-$candle=@('-nologo','-arch','x86','-ext','WixBalExtension','-ext','WixUtilExtension',"-dVersion=$Version","-dAppMsi=$Msi","-dNetFx48=$NetFx48Path","-dIcon=$Icon","-dLicense=$PSScriptRoot\Install.rtf","-dSetupLoc=$PSScriptRoot\Setup.zh-CN.wxl")
+$candle=@('-nologo','-arch','x86','-ext','WixBalExtension','-ext','WixUtilExtension',"-dVersion=$Version","-dAppMsi=$Msi","-dNetFx48=$NetFx48Path","-dIcon=$Icon","-dLicense=$WorkDir\Install.rtf","-dSetupLoc=$PSScriptRoot\Setup.zh-CN.wxl")
 & (Join-Path $WixDir 'candle.exe') @candle -out $wixobj (Join-Path $PSScriptRoot 'Setup.wxs') | Out-Host
 if($LASTEXITCODE){throw "Setup compile failed: $LASTEXITCODE"}
 & (Join-Path $WixDir 'light.exe') -nologo -ext WixBalExtension -ext WixUtilExtension -spdb -out $Setup $wixobj | Out-Host

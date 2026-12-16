@@ -59,7 +59,7 @@ namespace Bailu {
             Grid.SetRow(bottom,2);grid.Children.Add(bottom);RefreshChat();return grid;
         }
         void RefreshChat(){
-            if(chatRoute==null)return;
+            if(chatRoute==null || book.Active==Book.DeepSeekWeb)return;
             chatTitle.Text="和"+Looks.Name+"聊聊";
             chatIntro.Text="你好呀，我是"+Looks.Name+"。双击桌上的我，就能回到这里。\n连接一个模型后，我们就能聊天。";
             int id=book.Active;var p=book.Get(id);
@@ -75,7 +75,7 @@ namespace Bailu {
             group.Children.Add(tb);var box=Box(group,user?Frost:C("F5F8FD"),new Thickness(12,8,12,9));box.Margin=new Thickness(user?26:0,9,user?0:26,0);chatBubbles.Children.Add(box);transcript.ScrollToEnd();return tb;
         }
         async void Send(){
-            if(busy!=null)return;string prompt=composer.Text.Trim();if(prompt==""){Say(chatState,"先写一条消息吧。");composer.Focus();return;}
+            if(busy!=null || book.Active==Book.DeepSeekWeb)return;string prompt=composer.Text.Trim();if(prompt==""){Say(chatState,"先写一条消息吧。");composer.Focus();return;}
             int id=book.Active;
             if(book.Get(id).Model==""){Say(chatState,"请先配置账号与模型，测试成功后再发送。",ErrorInk);Select(1);return;}
             var display=MessageDraft(prompt);int bubbleAt=chatBubbles.Children.Count-1;

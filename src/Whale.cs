@@ -12,7 +12,7 @@ using System.Windows.Media.Imaging;
 
 namespace Bailu {
     // Project 2 art stays in the personal resource host. The public build contains no pixels
-    // from it: it can load a pinned set into memory at the user's request.
+    // from it: it can load a pinned set from upstream at the user's request.
     internal static partial class Whale {
         static readonly string[] Names={"pet_stand","pet_face_happy","pet_face_shy","pet_face_surprised","pet_face_angry","pet_face_sad","pet_face_confused"};
         static readonly byte[] Png={137,80,78,71,13,10,26,10};
@@ -58,6 +58,7 @@ namespace Bailu {
             using(var sha=SHA256.Create())if(!BitConverter.ToString(sha.ComputeHash(blob)).Replace("-","").Equals((hd?o.HiHash:o.Hash)[i],StringComparison.OrdinalIgnoreCase))
                 throw new Notice("鲸鱼娘立绘与校验值不一致。请检查安装包或重新载入。");
         }
+        internal static void VerifyMaid(byte[] bytes,int index){Validate(Maid,bytes,index,false);}
         internal static void Load(){
             if(looked)return;
             if(host==null)host=Assembly.GetEntryAssembly();
@@ -70,6 +71,7 @@ namespace Bailu {
                 }
                 o.HD=hd;o.Embedded=true;
             }
+            if(!Maid.Embedded)Maid.Temporary=CommunityArt.Read(Looks.MaidId);
             looked=true;
         }
 #if TEST_BUILD
